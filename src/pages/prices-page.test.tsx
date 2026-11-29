@@ -34,7 +34,7 @@ describe('PriceManagementPage deep link', () => {
     await act(async () => {
       root.render(createElement(QueryClientProvider, { client: queryClient },
         createElement(MemoryRouter, { initialEntries: ['/prices/manage/ITEM-20-KG?returnTo=%2Fpos&priceList=Standard+Selling&uom=Kg'] },
-          createElement(Routes, null, createElement(Route, { path: '/prices/manage/:itemName', element: createElement(PriceManagementPage, { client: {} as never, profileId: 'profile' }) })))))
+          createElement(Routes, null, createElement(Route, { path: '/prices/manage/:itemName', element: createElement(PriceManagementPage, { client: { documentUrl: (doctype: string, name: string) => `https://erp.test/app/${doctype}/${name}` } as never, profileId: 'profile' }) })))))
     })
 
     expect(container.textContent).toContain('pricesPage.addPrice')

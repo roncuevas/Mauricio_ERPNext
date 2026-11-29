@@ -43,7 +43,7 @@ test('counts stock and submits only counted rows after confirming, keeping ERPNe
   await dialog.getByRole('button', { name: 'Enviar reconciliación (1)' }).click()
 
   await expect(page.getByText('Reconciliación MAT-RECO-0001 enviada con 1 producto.')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Abrir en ERPNext' })).toHaveAttribute('href', /\/app\/stock-reconciliation\/MAT-RECO-0001$/)
+  await expect(page.getByRole('link', { name: 'Abrir en ERPNext: MAT-RECO-0001' })).toHaveAttribute('href', /\/app\/stock-reconciliation\/MAT-RECO-0001$/)
   expect(erp.submitted).toEqual(['MAT-RECO-0001'])
   expect(erp.created).toHaveLength(1)
   expect(erp.created[0]).toMatchObject({ doctype: 'Stock Reconciliation', purpose: 'Stock Reconciliation', company: company.name })

@@ -111,7 +111,7 @@ export function createErpNextClient(connection: ConnectionProfile) {
   return {
     profileId: connection.id,
     /** Desk URL of a document, to open it in ERPNext from a success message. */
-    documentUrl(doctype: string, name: string) { return `${baseUrl}/app/${doctype.toLowerCase().replace(/ /g, '-')}/${encodeURIComponent(name)}` },
+    documentUrl(doctype: string, name: string, single = false) { return `${baseUrl}/app/${encodeURIComponent(doctype.toLowerCase().replace(/ /g, '-'))}${single ? '' : `/${encodeURIComponent(name)}`}` },
     /** Desk URL of a new document; Frappe copies the query values into the form's fields. */
     newDocumentUrl(doctype: string, values: Record<string, string> = {}) {
       const query = new URLSearchParams(Object.entries(values).filter(([, value]) => value)).toString()

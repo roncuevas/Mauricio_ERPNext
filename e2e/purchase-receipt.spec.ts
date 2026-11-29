@@ -45,6 +45,6 @@ test('receives a purchase from a supplier with the suggested buying cost', async
   expect(erp.created[0]).toMatchObject({ doctype: 'Purchase Receipt', supplier: 'PROVEEDOR A', company: company.name, currency: 'MXN', set_warehouse: warehouse.name, supplier_delivery_note: 'R-123' })
   expect(erp.created[0]).not.toHaveProperty('set_posting_time')
   expect(erp.created[0].items).toEqual([{ item_code: 'ITEM-001', item_name: 'Croquetas Adulto Premium', qty: 5, received_qty: 5, uom: 'Kg', stock_uom: 'Kg', conversion_factor: 1, rate: 1200.5, warehouse: warehouse.name }])
-  await expect(page.getByRole('link', { name: 'Abrir en ERPNext' })).toHaveAttribute('href', /\/app\/purchase-receipt\/MAT-PRE-0001$/)
+  await expect(page.getByRole('link', { name: 'Abrir en ERPNext: MAT-PRE-0001' })).toHaveAttribute('href', /\/app\/purchase-receipt\/MAT-PRE-0001$/)
   await expect(page.locator('.stock-table [data-cell="emphasis"]').first()).toHaveText('15')
 })

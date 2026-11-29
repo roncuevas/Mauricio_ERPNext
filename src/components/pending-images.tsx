@@ -12,6 +12,7 @@ import { shareCachedProductImage } from '../lib/product-image-sync'
 import type { VariantItem } from '../lib/types'
 import type { FamilyExpansion } from './use-family-expansion'
 import { usePermissions } from './permissions-provider'
+import { ErpNextDocumentLink } from './erpnext-document-link'
 
 type Client = ReturnType<typeof createErpNextClient>
 type Family = Extract<MissingImageGroup, { kind: 'family' }>
@@ -112,6 +113,7 @@ export function PendingImages({ client, profileId, view, groups, rows, expansion
             <div className="pending-item-main"><h2>{item.item_name || item.name}</h2><p>{details}</p></div>
             {role === 'template' && <div className="pending-item-tags"><Badge tone="neutral">{t('pendingPage.kind.template')}</Badge></div>}
             <div className="pending-item-actions">
+              <ErpNextDocumentLink client={client} doctype="Item" name={item.name} />
               {templateImage && <Button type="button" variant="secondary" size="compact" disabled={busy !== null || !can('Item', 'write')} loading={busy?.key === `variant:${item.name}`} onClick={() => { void applyImage(`variant:${item.name}`, templateImage, [item], t('pendingPage.imageSaved')) }}>{t('pendingPage.assignTemplateImage')}</Button>}
               {role === 'template' && family && family.variantsWithImage.length > 0 && useVariantImageAction(family)}
               {assignButton(item)}
@@ -133,7 +135,7 @@ export function PendingImages({ client, profileId, view, groups, rows, expansion
           return <article className="pending-row pending-image-row" role="listitem">
             {thumb(item)}
             <div className="pending-item-main"><h2>{item.item_name || item.name}</h2><p>{item.name}</p></div>
-            <div className="pending-item-actions">{assignButton(item)}</div>
+            <div className="pending-item-actions"><ErpNextDocumentLink client={client} doctype="Item" name={item.name} />{assignButton(item)}</div>
           </article>
         }
         const { template, variants, missingVariants, variantsWithImage, templateMissing } = group
@@ -150,6 +152,7 @@ export function PendingImages({ client, profileId, view, groups, rows, expansion
             </div>
             <div className="pending-item-tags"><Badge tone="neutral">{t('pendingPage.kind.template')}</Badge>{templateMissing && <Badge tone="warning">{t('pendingPage.images.noImage')}</Badge>}</div>
             <div className="pending-item-actions">
+              <ErpNextDocumentLink client={client} doctype="Item" name={template.name} />
               {!templateMissing && missingVariants.length > 0 && <Button type="button" variant="secondary" size="compact" disabled={busy !== null || !can('Item', 'write')} loading={busy?.key === `apply:${template.name}`} onClick={() => { void applyTemplateToVariants(group) }}>{progress(`apply:${template.name}`) ?? t('pendingPage.images.applyToVariants', { count: missingVariants.length })}</Button>}
               {templateMissing && variantsWithImage.length > 0 && useVariantImageAction(group)}
               {templateMissing && assignButton(template)}
@@ -163,6 +166,7 @@ export function PendingImages({ client, profileId, view, groups, rows, expansion
                 <div className="pending-item-main"><h3>{variant.item_name || variant.name}</h3><p className="pending-code" title={variant.name}>{variant.name}</p></div>
                 {missing && <div className="pending-item-tags"><Badge tone="warning">{t('pendingPage.images.noImage')}</Badge></div>}
                 <div className="pending-item-actions">
+                  <ErpNextDocumentLink client={client} doctype="Item" name={variant.name} />
                   {missing && !templateMissing && <Button type="button" variant="secondary" size="compact" disabled={busy !== null || !can('Item', 'write')} loading={busy?.key === `variant:${variant.name}`} onClick={() => { void applyImage(`variant:${variant.name}`, template, [variant], t('pendingPage.imageSaved')) }}>{t('pendingPage.assignTemplateImage')}</Button>}
                   {missing && assignButton(variant)}
                   {!missing && templateMissing && <Button type="button" variant="secondary" size="compact" disabled={busy !== null || !can('Item', 'write')} onClick={() => { void useVariantForTemplate(group, variant) }}>{t('pendingPage.images.useForTemplate')}</Button>}

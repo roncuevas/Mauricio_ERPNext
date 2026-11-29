@@ -6,6 +6,7 @@ import { Link } from 'react-router-dom'
 import { Badge, Button, ButtonLink, Card, Field, Input, Notice, RefreshButton, Spinner } from '../components/ui'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { usePermissions } from '../components/permissions-provider'
+import { ErpNextDocumentLink } from '../components/erpnext-document-link'
 import { createErpNextClient } from '../lib/erpnext'
 import { isPosProfileAvailableForUser, openingAvailability, openingPayload, paymentLines, validateOpeningRequest } from '../lib/pos'
 import type { PosOpeningEntry, PosPaymentLine, PosPaymentMethod, PosProfile } from '../lib/types'
@@ -104,7 +105,7 @@ export function PosShiftsPage({ client }: { client: PosClient }) {
         {!openEntry && status === 'user-open' && <p className="text-sm text-slate-600">{t('shifts.userAlreadyOpen', { name: userEntry?.name || t('shifts.otherShift') })}</p>}
         {status === 'not-applicable' && <p className="text-sm text-slate-600">{t('shifts.notAssignedDescription')}</p>}
         {status === 'invalid' && <p className="text-sm text-slate-600">{t('shifts.invalidDescription')}</p>}
-        <div className="pos-shift-card-actions"><Button onClick={() => startOpening(profile)} disabled={!canOpen || busy || !canCreateOpening}>{status === 'available' ? t('shifts.openShift') : t('shifts.unavailable')}</Button>{openEntry && openEntry.user === currentUser.data && <ButtonLink variant="secondary" to="/pos">{t('shifts.goToPos')}</ButtonLink>}</div>
+        <div className="pos-shift-card-actions"><ErpNextDocumentLink client={client} doctype="POS Profile" name={profile.name} />{openEntry && <ErpNextDocumentLink client={client} doctype="POS Opening Entry" name={openEntry.name} />}<Button onClick={() => startOpening(profile)} disabled={!canOpen || busy || !canCreateOpening}>{status === 'available' ? t('shifts.openShift') : t('shifts.unavailable')}</Button>{openEntry && openEntry.user === currentUser.data && <ButtonLink variant="secondary" to="/pos">{t('shifts.goToPos')}</ButtonLink>}</div>
       </Card>
         })}
       </section>

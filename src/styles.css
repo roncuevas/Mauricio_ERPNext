@@ -39,7 +39,7 @@
 .pending-item-tags { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; }
 .pending-figure { color: var(--color-muted); font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pending-item-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: .4rem; margin-left: auto; }
-@media (max-width: 640px) { .pending-item-actions { width: 100%; margin-left: 0; } .pending-item-actions > * { flex: 1 1 auto; } .pending-toolbar-actions, .pending-toolbar-actions form { width: 100%; max-width: none; } .pending-toolbar .pending-select { width: 100%; flex: 1 1 100%; } .pending-view-group { width: 100%; flex: 1 1 100%; } }
+@media (max-width: 640px) { .pending-item-actions { width: 100%; margin-left: 0; } .pending-item-actions > *:not(.button-icon) { flex: 1 1 auto; } .pending-toolbar-actions, .pending-toolbar-actions form { width: 100%; max-width: none; } .pending-toolbar .pending-select { width: 100%; flex: 1 1 100%; } .pending-view-group { width: 100%; flex: 1 1 100%; } }
 .pending-tabs { max-width: 100%; overflow-x: auto; }
 .pending-tabs button { display: inline-flex; flex: 0 0 auto; align-items: center; gap: .4rem; white-space: nowrap; }
 .pending-tabs button span { border-radius: 999px; background: var(--color-surface-muted); color: var(--color-muted); padding: .1rem .35rem; font-size: .7rem; }
@@ -359,8 +359,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .product-table-mobile-card dt { color: var(--color-muted); font-size: .6875rem; font-weight: 750; letter-spacing: .04em; text-transform: uppercase; }
   .product-table-mobile-card dd { min-width: 0; margin: 0; overflow: hidden; color: var(--color-heading); font-size: .78rem; text-overflow: ellipsis; white-space: nowrap; }
   .product-table-compact-value { overflow: hidden; text-overflow: ellipsis; }
-  .product-table-mobile-actions .product-table-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .product-table-mobile-actions .product-table-actions { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); }
   .product-table-mobile-actions .button { width: 100%; }
+  .product-table-mobile-actions .button-icon { width: 2.25rem; }
   .product-table-mobile .product-table-family-slot { display: none; }
   .product-table-mobile-family { width: 100%; justify-content: center; gap: .4rem; }
   .product-table-mobile-family svg { width: 1rem; height: 1rem; }
@@ -686,7 +687,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .responsive-table [data-cell="primary"] { grid-column: 1 / -1; padding-right: 3.25rem; }
   .responsive-table [data-cell="actions"] { position: absolute; top: .65rem; right: .65rem; width: auto; }
   .responsive-table [data-cell="emphasis"] { font-size: 1.05rem; }
-  .stock-table [data-cell="primary"] { padding-right: 5.5rem; }
+  .stock-table [data-cell="primary"] { padding-right: 0; }
+  .stock-table [data-cell="actions"] { position: static; display: flex; grid-column: 1 / -1; justify-self: end; gap: .35rem; }
   .stock-picker-row > .button { width: 100%; }
   .stock-document-fields, .stock-posting { grid-template-columns: 1fr; }
   .stock-submit-bar { margin: 0 -1rem; border-top-color: var(--color-border-subtle); padding: .75rem 1rem max(.75rem, env(safe-area-inset-bottom)); }
@@ -1093,7 +1095,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .price-margin-negative { background: #fee2e2; color: #b91c1c; }
 .price-margin-row strong { font-size: .68rem; }
 .price-margin-cost { font-weight: 400; opacity: .8; }
-.price-edit-button { grid-column: 2; grid-row: 2; justify-self: end; min-height: 2.25rem; padding: .35rem .65rem; font-size: .72rem; }
+.price-entry-actions { display: flex; grid-column: 2; grid-row: 2; justify-self: end; align-items: center; gap: .35rem; }
+.price-edit-button { min-height: 2.25rem; padding: .35rem .65rem; font-size: .72rem; }
 .price-add-button { position: absolute; top: 1rem; right: 1rem; min-height: 2.4rem; white-space: nowrap; font-size: .72rem; }
 .price-editor-anchor { scroll-margin-top: 5rem; }
 .price-node, .variant-tree-node { position: relative; }
@@ -1310,7 +1313,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .price-node-heading > .min-w-0 { max-width: 100%; }
   .price-add-button { position: static; display: flex; width: fit-content; min-height: 2.75rem; margin-top: .65rem; margin-left: auto; font-size: .65rem; }
   .price-management-summary { align-items: stretch; flex-direction: column; gap: .65rem; padding: .75rem; }
-  .price-management-summary .button { width: 100%; }
+  .price-management-summary > .button { width: 100%; }
   .price-management-entry { grid-template-columns: minmax(0, 1fr) auto; gap: .45rem; padding: .55rem; }
   .price-management-entry > div:first-child { grid-column: 1 / -1; }
   .price-management-entry > div:nth-child(2) { grid-column: 1 / -1; gap: .2rem .5rem; font-size: .62rem; }
@@ -1327,8 +1330,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .variant-node-title { font-size: .82rem; }
   .variant-node-meta { gap: .2rem .55rem; font-size: .62rem; }
   .variant-badge { padding: .15rem .32rem; font-size: .56rem; }
-  .variant-node-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem; }
+  .variant-node-actions { display: grid; grid-template-columns: auto repeat(2, minmax(0, 1fr)); gap: .35rem; }
   .variant-node-actions .button { width: 100%; min-height: 2.75rem; padding: .3rem .35rem; font-size: .64rem; }
+  .variant-node-actions .button-icon { width: 2.75rem; }
   .variant-node-actions .button-primary { grid-column: 1 / -1; }
   .variant-uom-summary { gap: .3rem; margin-top: .5rem; }
   .variant-uom-heading { font-size: .6rem; }
@@ -1644,6 +1648,7 @@ button.pos-product-price-link { border: 0; background: transparent; padding: 0; 
 .pos-history-list strong { color: var(--color-heading); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .pos-history-list span { overflow: hidden; color: var(--color-muted); text-overflow: ellipsis; white-space: nowrap; }
 .pos-history-list b { color: var(--color-primary-hover); }
+.pos-history-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; }
 
 @media (min-width: 901px) {
   .pos-workspace {
@@ -1762,7 +1767,8 @@ button.pos-product-price-link { border: 0; background: transparent; padding: 0; 
   .pos-edit-price { min-height: 2.75rem; padding: .35rem 0; }
   .pos-closing-actions { align-items: stretch; flex-direction: column; }
   .pos-history-list > div { grid-template-columns: 1fr auto; }
-  .pos-history-list > div span { grid-column: 1 / -1; }
+  .pos-history-list > div > span { grid-column: 1 / -1; }
+  .pos-history-actions { grid-column: 1 / -1; }
   .pos-section-heading { gap: .5rem; }
   .pos-hint { font-size: .75rem !important; }
 }
@@ -1915,3 +1921,21 @@ button.pos-product-price-link { border: 0; background: transparent; padding: 0; 
 .pos-cart-line input[type="number"]::-webkit-inner-spin-button, .pos-cart-line input[type="number"]::-webkit-outer-spin-button { margin: 0; -webkit-appearance: none; }
 .pos-payment-lines .field { min-width: 0; }
 .pos-payment-lines .field-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.supplier-name { display: inline-flex; min-width: 0; max-width: 100%; align-items: center; gap: .5rem; }
+.supplier-name > span { min-width: 0; overflow-wrap: anywhere; }
+.supplier-name > .button.button-icon { flex: 0 0 auto; width: var(--icon-button-size); }
+.price-management-links { display: flex; flex: 0 0 auto; gap: .35rem; }
+
+@media (max-width: 767px) {
+  .card.overflow-hidden > .overflow-x-auto > table td.supplier-name-cell { display: block; }
+  .card.overflow-hidden > .overflow-x-auto > table td.supplier-name-cell .supplier-name { display: flex; width: 100%; }
+  .card.overflow-hidden > .overflow-x-auto > table td.supplier-name-cell .supplier-name > span { flex: 1 1 auto; }
+  .card.overflow-hidden > .overflow-x-auto > table td.supplier-name-cell .button.button-icon { width: var(--icon-button-size); }
+}
+
+.sales-order-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+@media (max-width: 700px) {
+  .card.overflow-hidden > .overflow-x-auto > table td .sales-order-actions .button:not(.button-icon) { width: auto; }
+  .card.overflow-hidden > .overflow-x-auto > table td .sales-order-actions .button-icon { width: var(--icon-button-size); }
+}

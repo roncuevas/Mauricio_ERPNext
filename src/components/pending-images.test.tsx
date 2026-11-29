@@ -26,7 +26,7 @@ describe('PendingImages', () => {
   })
 
   async function render(items: VariantItem[], view: MissingImageView = 'tree') {
-    const client = { hasPermission: vi.fn(async () => true), setItemImage: vi.fn(async (_name: string, url: string) => url), isExternalImageUrl: (url: string) => url.startsWith('https://'), getImage: vi.fn(async () => new Blob(['x'])), getDocument: vi.fn() }
+    const client = { documentUrl: (doctype: string, name: string) => `https://erp.test/app/${doctype}/${name}`, hasPermission: vi.fn(async () => true), setItemImage: vi.fn(async (_name: string, url: string) => url), isExternalImageUrl: (url: string) => url.startsWith('https://'), getImage: vi.fn(async () => new Blob(['x'])), getDocument: vi.fn() }
     const onImagesSaved = vi.fn(async () => false)
     const onMessage = vi.fn()
     container = document.createElement('div')

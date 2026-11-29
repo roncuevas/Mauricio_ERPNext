@@ -34,7 +34,7 @@ describe('PendingPage', () => {
     await act(async () => {
       root.render(createElement(QueryClientProvider, { client: queryClient },
         createElement(MemoryRouter, { initialEntries: [url] },
-          createElement(Routes, null, createElement(Route, { path: '/pendientes', element: createElement(PendingPage, { client: { newDocumentUrl: (doctype: string, values: Record<string, string> = {}) => `https://erp.test/app/${doctype}/new?${new URLSearchParams(values)}` } as never, profileId: 'profile' }) })))))
+          createElement(Routes, null, createElement(Route, { path: '/pendientes', element: createElement(PendingPage, { client: { documentUrl: (doctype: string, name: string) => `https://erp.test/app/${doctype}/${name}`, newDocumentUrl: (doctype: string, values: Record<string, string> = {}) => `https://erp.test/app/${doctype}/new?${new URLSearchParams(values)}` } as never, profileId: 'profile' }) })))))
     })
   }
 

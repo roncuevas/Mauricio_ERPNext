@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ErpNextDocumentLink } from './erpnext-document-link'
+import type { ErpNextClient } from '../lib/erpnext'
 import { Button, Field, IconButton, Input, Notice, SearchInput, Spinner } from './ui'
 import { formatMoney, lineTotal, cartTotals } from '../lib/pos'
 import { fuzzyMatch } from '../lib/search'
@@ -51,12 +53,12 @@ export function PosPayments({ methods, payments, total, currency, cashMethods = 
   </section>
 }
 
-export function PosSaleHistory({ sales, loading, error, currency, onRefresh, onReturn, onPrint }: { sales: PosSaleSummary[]; loading: boolean; error?: string; currency: string; onRefresh: () => void; onReturn?: (name: string) => void; onPrint?: (name: string) => void }) {
+export function PosSaleHistory({ client, doctype, sales, loading, error, currency, onRefresh, onReturn, onPrint }: { client: ErpNextClient; doctype: string; sales: PosSaleSummary[]; loading: boolean; error?: string; currency: string; onRefresh: () => void; onReturn?: (name: string) => void; onPrint?: (name: string) => void }) {
   const { t } = useTranslation()
   const [search, setSearch] = useState('')
   const filtered = useMemo(() => sales.filter((sale) => !search.trim() || fuzzyMatch(search, [sale.name, sale.customer])), [sales, search])
   const salePage = useListPage(filtered, search)
-  return <section className="pos-history card"><div className="pos-section-heading"><div><h2>{t('pos.sales.shiftSales')}</h2><span>{t('pos.sales.confirmedInvoices', { count: sales.length })}</span></div><Button variant="secondary" size="compact" onClick={onRefresh}>{t('common.refresh')}</Button></div><SearchInput value={search} onChange={(event) => setSearch(event.target.value)} onClear={() => setSearch('')} placeholder={t('posExtra.returnSearch')} aria-label={t('posExtra.returnSearch')} />{error && <Notice>{error}</Notice>}{loading ? <Spinner /> : <div ref={salePage.topRef} className="pos-history-list">{salePage.rows.map((invoice) => <div key={invoice.name}><strong>{invoice.name}</strong><span>{invoice.customer || t('pos.sales.genericCustomer')}</span><b>{money(Number(invoice.grand_total ?? 0), currency)}</b>{onPrint && <Button variant="secondary" size="compact" onClick={() => onPrint(invoice.name)}>{t('posExtra.receipt')}</Button>}{onReturn && <Button variant="secondary" size="compact" onClick={() => onReturn(invoice.name)}>{t('pos.sales.return')}</Button>}</div>)}{!filtered.length && <p className="muted">{sales.length ? t('common.noResults') : t('pos.sales.noConfirmedSales')}</p>}</div>}{!loading && salePage.pagination}</section>
+  return <section className="pos-history card"><div className="pos-section-heading"><div><h2>{t('pos.sales.shiftSales')}</h2><span>{t('pos.sales.confirmedInvoices', { count: sales.length })}</span></div><Button variant="secondary" size="compact" onClick={onRefresh}>{t('common.refresh')}</Button></div><SearchInput value={search} onChange={(event) => setSearch(event.target.value)} onClear={() => setSearch('')} placeholder={t('posExtra.returnSearch')} aria-label={t('posExtra.returnSearch')} />{error && <Notice>{error}</Notice>}{loading ? <Spinner /> : <div ref={salePage.topRef} className="pos-history-list">{salePage.rows.map((invoice) => <div key={invoice.name}><strong>{invoice.name}</strong><span>{invoice.customer || t('pos.sales.genericCustomer')}</span><b>{money(Number(invoice.grand_total ?? 0), currency)}</b><div className="pos-history-actions"><ErpNextDocumentLink client={client} doctype={invoice.doctype || doctype} name={invoice.name} />{onPrint && <Button variant="secondary" size="compact" onClick={() => onPrint(invoice.name)}>{t('posExtra.receipt')}</Button>}{onReturn && <Button variant="secondary" size="compact" onClick={() => onReturn(invoice.name)}>{t('pos.sales.return')}</Button>}</div></div>)}{!filtered.length && <p className="muted">{sales.length ? t('common.noResults') : t('pos.sales.noConfirmedSales')}</p>}</div>}{!loading && salePage.pagination}</section>
 }
 
 export function PosCart({ lines, taxRows, currency, canEditRate, canDiscount, compactTotals = false, onChange, onRemove, onEditPrice }: { lines: PosCartLine[]; taxRows: PosTaxRow[]; currency: string; canEditRate: boolean; canDiscount: boolean; compactTotals?: boolean; onChange: (index: number, patch: Partial<PosCartLine>) => void; onRemove: (index: number) => void; onEditPrice: (index: number) => void }) {

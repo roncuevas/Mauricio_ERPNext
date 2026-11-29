@@ -108,6 +108,28 @@ async function refreshCatalog(page: Page) {
   await page.getByRole('button', { name: 'Refrescar catálogo' }).click()
 }
 
+test('opens a product in ERPNext from its record without leaving the workspace', async ({ page, context }, testInfo) => {
+  await mockErpNext(page)
+  await context.route('https://erp.example.test/app/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>ERPNext</title>' }))
+  await createConnection(page)
+  await page.goto('/items')
+  await refreshCatalog(page)
+  const link = page.getByRole('link', { name: 'Abrir en ERPNext: ITEM-001' }).filter({ visible: true })
+  await expect(link).toHaveAttribute('href', 'https://erp.example.test/app/item/ITEM-001')
+  await link.scrollIntoViewIfNeeded()
+  const popupPromise = page.waitForEvent('popup')
+  await link.click()
+  const popup = await popupPromise
+  await expect(popup).toHaveURL('https://erp.example.test/app/item/ITEM-001')
+  await expect(page).toHaveURL(/\/items$/)
+  await page.goto('/pos')
+  if (testInfo.project.name === 'mobile') await page.locator('details.mobile-actions summary').click()
+  await page.getByRole('button', { name: 'Abrir turno' }).click()
+  const posLink = page.locator('.pos-product-card').getByRole('link', { name: 'Abrir en ERPNext: ITEM-001' }).filter({ visible: true })
+  await expect(posLink).toHaveAttribute('href', 'https://erp.example.test/app/item/ITEM-001')
+  await posLink.scrollIntoViewIfNeeded()
+})
+
 test('refreshes permissions and blocks direct access until ERPNext grants it', async ({ page }) => {
   let itemRead = false
   await mockErpNext(page, (doctype, action) => doctype !== 'Item' || action !== 'read' || itemRead)

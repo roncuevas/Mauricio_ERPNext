@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PackageSearch, RefreshCw } from 'lucide-react'
 import { Badge, Button, ButtonLink, Field, Notice, PageHeader, RefreshButton, SearchButton, SearchInput } from '../components/ui'
 import { StockDocumentNotice } from '../components/stock-document'
+import { ErpNextDocumentLink } from '../components/erpnext-document-link'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '../components/ui/empty'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { Skeleton } from '../components/ui/skeleton'
@@ -81,7 +82,7 @@ export function StockPage({ client, profileId }: { client: Client; profileId: st
             <ResponsiveCell label={t('stockPage.projected')} align="end">{projected < 0 ? <Badge tone="danger">{number(projected)}</Badge> : number(projected)}</ResponsiveCell>
             <ResponsiveCell label={t('stockPage.cost')} align="end">{money(bin.valuation_rate, bin.warehouse)}</ResponsiveCell>
             <ResponsiveCell label={t('stockPage.value')} align="end">{money(bin.stock_value, bin.warehouse)}</ResponsiveCell>
-            <ResponsiveCell role="actions"><ButtonLink to={adjustPath(bin.item_code, bin.warehouse)} variant="secondary" size="compact" aria-label={t('stockPage.adjustProduct', { product: label })}>{t('stockPage.adjust')}</ButtonLink></ResponsiveCell>
+            <ResponsiveCell role="actions"><ErpNextDocumentLink client={client} doctype="Item" name={bin.item_code} /><ButtonLink to={adjustPath(bin.item_code, bin.warehouse)} variant="secondary" size="compact" aria-label={t('stockPage.adjustProduct', { product: label })}>{t('stockPage.adjust')}</ButtonLink></ResponsiveCell>
           </ResponsiveRow>
         })}
       </ResponsiveTable> : <Empty className="stock-empty">

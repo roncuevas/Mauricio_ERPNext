@@ -16,6 +16,7 @@ import { StockItemPicker } from '../components/stock-item-picker'
 import { useLineEntryKeys, useStockDraft } from '../components/use-stock-document'
 import { useStockItems } from '../components/use-stock-items'
 import { usePermissions } from '../components/permissions-provider'
+import { ErpNextDocumentLink } from '../components/erpnext-document-link'
 import { useDocumentPermissions } from '../components/use-document-permissions'
 import { baseProfileId } from '../lib/cache-scope'
 import { createErpNextClient } from '../lib/erpnext'
@@ -243,7 +244,7 @@ export function PurchaseReceiptPage({ client, profileId }: { client: Client; pro
         </FieldGroup>
       </AdvancedOptionsCard>
 
-      {draftName && error && <Notice tone="warning">{t('stockPage.draftPending', { name: draftName })}</Notice>}
+      {draftName && <Notice tone="warning"><div className="flex flex-wrap items-center gap-2"><span>{t('stockPage.draftPending', { name: draftName })}</span><ErpNextDocumentLink client={client} doctype="Purchase Receipt" name={draftName} /></div></Notice>}
       {error && <Notice>{error}</Notice>}
       <StockSubmitBar backPath={backPath} busy={busy} disabled={!warehouse || !supplier || !ready.length || !canSubmit} onSubmit={submit} label={draftName ? t('stockPage.retrySubmit', { name: draftName }) : t('receiptPage.submit', { count: ready.length })} />
     </form>

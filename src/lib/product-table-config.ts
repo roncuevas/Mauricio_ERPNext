@@ -29,14 +29,14 @@ export const PRODUCT_TABLE_INITIAL_WIDTHS: Record<ProductTableColumnId, number> 
   salePrice: 140,
   margin: 100,
   status: 130,
-  actions: 170,
+  actions: 230,
 }
 
 export const PRODUCT_TABLE_WIDTH_LIMITS: Record<ProductTableColumnId, { min: number; max: number }> = {
   product: { min: 200, max: 480 }, group: { min: 130, max: 280 }, brand: { min: 110, max: 240 }, stockUom: { min: 100, max: 220 },
   salesUom: { min: 130, max: 260 }, purchaseUom: { min: 140, max: 280 }, conversions: { min: 140, max: 320 }, weight: { min: 100, max: 220 }, variants: { min: 100, max: 180 },
   barcode: { min: 130, max: 280 }, purchasePrice: { min: 130, max: 240 }, salePrice: { min: 130, max: 240 }, margin: { min: 90, max: 260 },
-  status: { min: 115, max: 200 }, actions: { min: 140, max: 230 },
+  status: { min: 115, max: 200 }, actions: { min: 230, max: 300 },
 }
 
 export function clampProductTableWidth(id: ProductTableColumnId, value: number) {

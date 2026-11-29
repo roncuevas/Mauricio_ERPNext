@@ -33,7 +33,7 @@ describe('ProductTable families', () => {
     const families = groupProductFamilies(catalog, catalog, index)
     function Harness() {
       const expansion = useFamilyExpansion(['T'], '')
-      return createElement(ProductTable, { families, expansion, familyIndex: index, prices: [], variants, profileId: 'profile', client: {} as never, showImages: false, onOpen: () => undefined, onUom: () => undefined })
+      return createElement(ProductTable, { families, expansion, familyIndex: index, prices: [], variants, profileId: 'profile', client: { documentUrl: (doctype: string, name: string) => `https://erp.test/app/${doctype}/${name}` } as never, showImages: false, onOpen: () => undefined, onUom: () => undefined })
     }
     await act(async () => { root.render(createElement(MemoryRouter, null, createElement(Harness))) })
   }

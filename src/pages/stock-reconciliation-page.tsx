@@ -17,6 +17,7 @@ import { StockItemPicker } from '../components/stock-item-picker'
 import { useLineEntryKeys, useStockDraft } from '../components/use-stock-document'
 import { useStockItems } from '../components/use-stock-items'
 import { usePermissions } from '../components/permissions-provider'
+import { ErpNextDocumentLink } from '../components/erpnext-document-link'
 import { useDocumentPermissions } from '../components/use-document-permissions'
 import { baseProfileId } from '../lib/cache-scope'
 import { createErpNextClient } from '../lib/erpnext'
@@ -230,7 +231,7 @@ export function StockReconciliationPage({ client, profileId }: { client: Client;
         </FieldGroup>
       </AdvancedOptionsCard>
 
-      {draftName && error && <Notice tone="warning">{t('stockPage.draftPending', { name: draftName })}</Notice>}
+      {draftName && <Notice tone="warning"><div className="flex flex-wrap items-center gap-2"><span>{t('stockPage.draftPending', { name: draftName })}</span><ErpNextDocumentLink client={client} doctype="Stock Reconciliation" name={draftName} /></div></Notice>}
       {error && <Notice><p>{error}</p>{openingRequired && <Button type="button" variant="secondary" size="compact" className="mt-2" onClick={() => { update({ purpose: 'Opening Stock' }); setExpenseAccount(''); setAdvancedOpen(true); setOpeningRequired(false); setError('') }}>{t('stockPage.useOpeningStock')}</Button>}</Notice>}
       <StockSubmitBar backPath={backPath} busy={busy} disabled={!warehouse || !counted.length || !canSubmit} onSubmit={submit} label={draftName ? t('stockPage.retrySubmit', { name: draftName }) : t('stockPage.confirmReconciliation', { count: counted.length })} />
     </form>

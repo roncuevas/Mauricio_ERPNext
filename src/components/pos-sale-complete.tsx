@@ -5,11 +5,13 @@ import { Button, Field, Input, Spinner } from './ui'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog'
 import { formatMoney } from '../lib/pos'
 import { shortcutLabel } from '../lib/shortcuts'
+import type { ErpNextClient } from '../lib/erpnext'
+import { ErpNextDocumentLink } from './erpnext-document-link'
 
 export type CompletedSale = { name: string; customer: string; customerId: string; total?: number; paid?: number; change?: number; currency: string }
 
 /** Post-sale summary, like ERPNext's order summary: receipt, email and a new order. */
-export function PosSaleComplete({ sale, onPrint, onEmail, loadEmail, onNewOrder }: { sale: CompletedSale | null; onPrint?: (name: string) => void; onEmail?: (name: string, recipient: string) => Promise<void>; loadEmail: () => Promise<string>; onNewOrder: () => void }) {
+export function PosSaleComplete({ client, doctype, sale, onPrint, onEmail, loadEmail, onNewOrder }: { client?: ErpNextClient; doctype?: string; sale: CompletedSale | null; onPrint?: (name: string) => void; onEmail?: (name: string, recipient: string) => Promise<void>; loadEmail: () => Promise<string>; onNewOrder: () => void }) {
   const { t } = useTranslation()
   const [emailOpen, setEmailOpen] = useState(false)
   const [recipient, setRecipient] = useState('')
@@ -50,6 +52,7 @@ export function PosSaleComplete({ sale, onPrint, onEmail, loadEmail, onNewOrder 
       {emailOpen && <form className="pos-complete-email" onSubmit={send}><Field label={t('pos.complete.emailLabel')}><Input type="email" required autoFocus value={recipient} onChange={(event) => setRecipient(event.target.value)} /></Field><Button type="submit" variant="secondary" disabled={sending}>{sending ? <><Spinner /> {t('pos.complete.sending')}</> : t('pos.complete.send')}</Button></form>}
       {status && <p className="pos-complete-status" data-tone={status.tone} role="status">{status.text}</p>}
       <DialogFooter className="pos-complete-actions">
+        {client && doctype && sale && <ErpNextDocumentLink client={client} doctype={doctype} name={sale.name} />}
         {onPrint && <Button type="button" variant="secondary" onClick={() => sale && onPrint(sale.name)}>{t('pos.complete.print')}<kbd className="pos-kbd">{shortcutLabel('P')}</kbd></Button>}
         {onEmail && !emailOpen && <Button type="button" variant="secondary" onClick={() => void openEmail()}>{t('pos.complete.email')}</Button>}
         <Button type="button" autoFocus onClick={close}>{t('pos.complete.newOrder')}</Button>
