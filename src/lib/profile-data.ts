@@ -9,6 +9,7 @@ import { stockCacheLocation } from './stock-cache'
 import { supplierCacheLocation } from './supplier-cache'
 import { uomCacheLocation } from './uom-cache'
 import { variantCacheLocation } from './variant-cache'
+import { baseProfileId, belongsToProfile } from './cache-scope'
 
 type Location = { databaseName: string; storeName: string }
 
@@ -129,13 +130,14 @@ export async function measureProfileData(profileId: string): Promise<ProfileData
   const caches = (await Promise.all((Object.entries(cacheLocations) as [ManagedCacheId, Location][]).map(async ([id, location]) => ({
     id,
     bytes: await withStore(location, 'readonly', 0, async (store) => {
-      const record = await settle(store.get(profileId))
-      return record === undefined ? 0 : recordBytes(record)
+      let bytes = 0
+      await walk(store.openCursor(), (cursor) => { if (typeof cursor.key === 'string' && belongsToProfile(cursor.key, profileId)) bytes += recordBytes(cursor.value) })
+      return bytes
     }),
   })))).filter((entry) => entry.bytes > 0)
   const images = await withStore(productImageLocation, 'readonly', { count: 0, bytes: 0 }, async (store) => {
     const result = { count: 0, bytes: 0 }
-    await walk(store.index('profileId').openCursor(profileId), (cursor) => { result.count += 1; result.bytes += recordBytes(cursor.value) })
+    await walk(store.openCursor(), (cursor) => { if (typeof cursor.value?.profileId === 'string' && belongsToProfile(cursor.value.profileId, profileId)) { result.count += 1; result.bytes += recordBytes(cursor.value) } })
     return result
   })
   const carts = await withStore(posCartsLocation, 'readonly', 0, async (store) => {
@@ -149,7 +151,7 @@ export async function measureProfileData(profileId: string): Promise<ProfileData
   for (const key of profileStorageKeys(profileId)) {
     // localStorage keeps UTF-16 strings: two bytes per character.
     const bytes = (key.length + (localStorage.getItem(key)?.length ?? 0)) * 2
-    if (key === syncMetadata) metadata += bytes
+    if (key === syncMetadata || key.startsWith(`${syncMetadata}::permission-cache::`)) metadata += bytes
     else preferences += bytes
   }
   const cacheBytes = caches.reduce((sum, entry) => sum + entry.bytes, 0) + images.bytes + metadata
@@ -163,25 +165,33 @@ export async function measureProfileData(profileId: string): Promise<ProfileData
  */
 export async function clearProfileData(profileId: string, { everything = false }: { everything?: boolean } = {}) {
   if (!profileId.trim()) throw new Error('La caché requiere un perfil válido.')
-  await Promise.all(Object.values(cacheLocations).map((location) => withStore(location, 'readwrite', undefined, async (store) => { await settle(store.delete(profileId)) })))
-  await withStore(productImageLocation, 'readwrite', undefined, (store) => walk(store.index('profileId').openCursor(profileId), (cursor) => { cursor.delete() }))
+  await Promise.all(Object.values(cacheLocations).map((location) => withStore(location, 'readwrite', undefined, (store) => walk(store.openCursor(), (cursor) => { if (typeof cursor.key === 'string' && belongsToProfile(cursor.key, profileId)) cursor.delete() }))))
+  await withStore(productImageLocation, 'readwrite', undefined, (store) => walk(store.openCursor(), (cursor) => { if (typeof cursor.value?.profileId === 'string' && belongsToProfile(cursor.value.profileId, profileId)) cursor.delete() }))
   if (everything) await withStore(posCartsLocation, 'readwrite', undefined, async (store) => { await settle(store.delete(cartRange(profileId))) })
   const syncMetadata = metadataKey(profileId)
   try {
-    for (const key of profileStorageKeys(profileId)) if (everything || key === syncMetadata) localStorage.removeItem(key)
+    for (const key of profileStorageKeys(profileId)) if (everything || key === syncMetadata || key.startsWith(`${syncMetadata}::permission-cache::`)) localStorage.removeItem(key)
   } catch { /* Storage can be unavailable; the IndexedDB data is already gone. */ }
+}
+
+/** Discard one obsolete permission namespace without touching carts, preferences or other tabs. */
+export async function clearPermissionCacheScope(profileId: string, scope: string) {
+  if (scope === profileId || !belongsToProfile(scope, profileId)) throw new Error('La caché no corresponde al perfil activo.')
+  await Promise.all(Object.values(cacheLocations).map((location) => withStore(location, 'readwrite', undefined, async (store) => { await settle(store.delete(scope)) })))
+  await withStore(productImageLocation, 'readwrite', undefined, (store) => walk(store.index('profileId').openCursor(scope), (cursor) => { cursor.delete() }))
+  try { localStorage.removeItem(metadataKey(scope)) } catch { /* The IndexedDB cache has already been cleared. */ }
 }
 
 /** Profile ids that still have data in this browser, including profiles deleted before their data was cleared. */
 export async function listProfilesWithData(): Promise<string[]> {
   const ids = new Set<string>()
   await Promise.all(Object.values(cacheLocations).map((location) => withStore(location, 'readonly', undefined, async (store) => {
-    for (const key of await settle(store.getAllKeys())) if (typeof key === 'string') ids.add(key)
+    for (const key of await settle(store.getAllKeys())) if (typeof key === 'string') ids.add(baseProfileId(key))
   })))
   await withStore(productImageLocation, 'readonly', undefined, async (store) => {
     const request = store.index('profileId').openKeyCursor(null, 'nextunique')
     await new Promise<void>((resolve, reject) => {
-      request.onsuccess = () => { const cursor = request.result; if (!cursor) { resolve(); return } if (typeof cursor.key === 'string') ids.add(cursor.key); cursor.continue() }
+      request.onsuccess = () => { const cursor = request.result; if (!cursor) { resolve(); return } if (typeof cursor.key === 'string') ids.add(baseProfileId(cursor.key)); cursor.continue() }
       request.onerror = () => reject(request.error)
     })
   })

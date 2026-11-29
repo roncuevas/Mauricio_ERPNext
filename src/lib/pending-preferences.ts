@@ -5,7 +5,9 @@ export const DEFAULT_PENDING_PREFERENCES: PendingPreferences = { version: 1, buy
 
 const pageSizeOrDefault = (value: unknown): PendingPageSize => PENDING_PAGE_SIZES.find((size) => size === Number(value)) ?? DEFAULT_PENDING_PREFERENCES.pageSize
 
-function key(profileId: string) { return `mauricio-erpnext:pending-preferences:${profileId}` }
+import { baseProfileId } from './cache-scope'
+
+function key(profileId: string) { return `mauricio-erpnext:pending-preferences:${baseProfileId(profileId)}` }
 
 export function readPendingPreferences(profileId: string): PendingPreferences {
   try {

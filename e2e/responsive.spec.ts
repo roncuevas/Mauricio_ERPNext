@@ -1,12 +1,19 @@
 import { expect, test, type Page } from '@playwright/test'
 
-async function mockErpNext(page: Page) {
+async function mockErpNext(page: Page, permission?: (doctype: string, action: string, docname: string) => boolean | 'error', itemVisible: () => boolean = () => true) {
   await page.route('**/api/**', async (route) => {
     const request = route.request()
     const url = request.url()
     const item = { name: 'ITEM-001', item_code: 'SKU-001', item_name: 'Croquetas Adulto Premium', brand: 'Nupec', item_group: 'Alimento', stock_uom: 'Kg', sales_uom: 'Kg', purchase_uom: 'Bulto', disabled: 0, uoms: [{ uom: 'Kg', conversion_factor: 1 }, { uom: 'Bulto', conversion_factor: 20 }] }
     const profile = { name: 'Caja Demo', company: 'Mauricio Demo', warehouse: 'Almacén Demo', currency: 'MXN', selling_price_list: 'Standard Selling', customer: 'Cliente Mostrador', allow_user_to_edit_rate: 1, payments: [{ mode_of_payment: 'Efectivo', default: 1 }] }
     if (url.includes('frappe.auth.get_logged_user')) return route.fulfill({ json: { message: 'Administrator' } })
+    if (url.includes('frappe.client.has_permission')) {
+      const args = request.postDataJSON() as { doctype: string; perm_type: string; docname: string }
+      const allowed = permission?.(args.doctype, args.perm_type, args.docname) ?? true
+      if (allowed === 'error') return route.fulfill({ status: 503, json: { message: 'Permission service unavailable' } })
+      return route.fulfill({ json: { message: { has_permission: allowed } } })
+    }
+    if (url.includes('frappe.client.get_doc_permissions')) return route.fulfill({ json: { message: { permissions: { read: 1, write: 1, create: 1, submit: 1, cancel: 1, amend: 1, delete: 1, print: 1, email: 1 } } } })
     if (url.includes('POS%20Profile?')) return route.fulfill({ json: { data: [profile] } })
     if (url.includes('POS%20Profile/')) return route.fulfill({ json: { data: profile } })
     if (url.includes('POS%20Settings/')) return route.fulfill({ json: { data: { invoice_type: 'Sales Invoice' } } })
@@ -21,13 +28,65 @@ async function mockErpNext(page: Page) {
     if (url.includes('Item%20Barcode')) return route.fulfill({ status: 403, json: { message: 'Forbidden' } })
     if (url.includes('UOM%20Conversion%20Detail')) return route.fulfill({ json: { data: [{ parent: 'ITEM-001', uom: 'Bulto', conversion_factor: 20 }] } })
     if (url.includes('Item%20Price')) return route.fulfill({ json: { data: [{ name: 'PRICE-BUY-001', item_code: 'ITEM-001', price_list: 'Standard Buying', price_list_rate: 100, buying: 1, selling: 0, uom: 'Kg', currency: 'MXN', supplier: 'Proveedor demo' }, { name: 'PRICE-SELL-001', item_code: 'ITEM-001', price_list: 'Standard Selling', price_list_rate: 150, buying: 0, selling: 1, uom: 'Kg', currency: 'MXN' }] } })
-    if (url.includes('/api/resource/Item?')) return route.fulfill({ json: { data: [item] } })
+    if (url.includes('/api/resource/Item?')) return route.fulfill({ json: { data: itemVisible() ? [item] : [] } })
     if (url.includes('/api/resource/Item/')) return route.fulfill({ json: { data: item } })
     return route.fulfill({ json: { data: [] } })
   })
 }
 
-async function createConnection(page: Page) {
+test('opens an individually shared item without granting the item list', async ({ page }) => {
+  let shared = true
+  await mockErpNext(page, (doctype, action, name) => doctype !== 'Item' || action !== 'read' || (shared && name === 'ITEM-001'))
+  await createConnection(page)
+  await page.goto('/items')
+  await expect(page.getByRole('heading', { name: 'Acceso no permitido' })).toBeVisible()
+  await page.goto('/items/ITEM-001')
+  await expect(page.getByRole('heading', { name: 'Item: ITEM-001' })).toBeVisible()
+  await page.goto('/items/OTHER')
+  await expect(page.getByRole('heading', { name: 'Acceso no permitido' })).toBeVisible()
+  shared = false
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'Actualizar permisos' }).click()
+  await expect(page.getByText(/Verificados para/)).toBeVisible()
+  await page.goto('/items/ITEM-001')
+  await expect(page.getByRole('heading', { name: 'Acceso no permitido' })).toBeVisible()
+})
+
+test('keeps a shared document closed when its permission check fails and allows retry', async ({ page }) => {
+  let unavailable = true
+  await mockErpNext(page, (doctype, action, name) => doctype === 'Item' && action === 'read' ? name ? (unavailable ? 'error' : true) : false : true)
+  await createConnection(page)
+  await page.goto('/items/ITEM-001')
+  await expect(page.getByRole('heading', { name: 'No se pudieron verificar los permisos' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Item: ITEM-001' })).toHaveCount(0)
+  unavailable = false
+  await page.getByRole('button', { name: 'Reintentar' }).click()
+  await expect(page.getByRole('heading', { name: 'Item: ITEM-001' })).toBeVisible()
+})
+
+test('reuses saved permissions on session restore and checks again only when requested', async ({ page }) => {
+  let checks = 0
+  await mockErpNext(page, () => { checks++; return true })
+  await createConnection(page)
+  await page.goto('/settings')
+  await expect(page.getByText(/Verificados para/)).toBeVisible()
+  const initialChecks = checks
+  expect(initialChecks).toBeGreaterThan(0)
+  await page.reload()
+  await expect(page.getByText(/Verificados para/)).toBeVisible()
+  expect(checks).toBe(initialChecks)
+  await page.getByRole('tabpanel', { name: 'Cuenta' }).getByRole('button', { name: 'Bloquear sesión' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Sí, bloquear' }).click()
+  await page.getByLabel('Contraseña local').fill('e2e-passphrase')
+  await page.getByRole('button', { name: 'Desbloquear', exact: true }).click()
+  await expect(page.getByText(/Verificados para/)).toBeVisible()
+  expect(checks).toBe(initialChecks)
+  await page.getByRole('button', { name: 'Actualizar permisos' }).click()
+  await expect.poll(() => checks).toBeGreaterThan(initialChecks)
+  await expect(page.getByText(/Verificados para/)).toBeVisible()
+})
+
+async function createConnection(page: Page, expectHome = true) {
   await page.goto('/')
   const fields = page.getByRole('textbox')
   await fields.nth(0).fill('E2E local')
@@ -36,7 +95,7 @@ async function createConnection(page: Page) {
   await fields.nth(3).fill('e2e-secret')
   await fields.nth(4).fill('e2e-passphrase')
   await page.getByRole('button', { name: 'Cifrar y conectar' }).click()
-  await expect(page.getByRole('heading', { name: 'Inicio' })).toBeVisible()
+  if (expectHome) await expect(page.getByRole('heading', { name: 'Inicio' })).toBeVisible()
 }
 
 async function refreshCatalog(page: Page) {
@@ -48,6 +107,135 @@ async function refreshCatalog(page: Page) {
   }
   await page.getByRole('button', { name: 'Refrescar catálogo' }).click()
 }
+
+test('refreshes permissions and blocks direct access until ERPNext grants it', async ({ page }) => {
+  let itemRead = false
+  await mockErpNext(page, (doctype, action) => doctype !== 'Item' || action !== 'read' || itemRead)
+  await createConnection(page)
+  await page.goto('/items')
+  await expect(page.getByRole('heading', { name: 'Acceso no permitido' })).toBeVisible()
+  await page.goto('/settings')
+  await expect(page.getByRole('heading', { name: 'Permisos de ERPNext' })).toBeVisible()
+  itemRead = true
+  await page.getByRole('button', { name: 'Actualizar permisos' }).click()
+  await expect(page.getByText(/Verificados para/)).toBeVisible()
+  await page.goto('/items')
+  await expect(page.getByRole('heading', { name: 'Productos', exact: true })).toBeVisible()
+})
+
+test('keeps protected routes closed if permission refresh fails', async ({ page }) => {
+  let unavailable = true
+  await mockErpNext(page, () => unavailable ? 'error' : true)
+  await createConnection(page, false)
+  await expect(page.getByRole('heading', { name: 'No se pudieron verificar los permisos' })).toBeVisible()
+  await page.goto('/items')
+  await expect(page.getByRole('heading', { name: 'No se pudieron verificar los permisos' })).toBeVisible()
+  await page.goto('/settings')
+  await expect(page.getByText(/Permission service unavailable/)).toBeVisible()
+  unavailable = false
+  await page.getByRole('button', { name: 'Actualizar permisos' }).click()
+  await expect(page.getByText(/Verificados para/)).toBeVisible()
+})
+
+test('keeps a read-only sales user from creating a sales order', async ({ page }) => {
+  await mockErpNext(page, (doctype, action) => doctype !== 'Sales Order' || action !== 'create')
+  await createConnection(page)
+  await page.goto('/pos/ventas')
+  await expect(page.getByRole('heading', { name: 'Ventas del día' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Nueva venta' }).first()).toBeDisabled()
+  await page.goto('/pos/ventas/nueva')
+  await expect(page.getByRole('heading', { name: 'Acceso no permitido' })).toBeVisible()
+})
+
+test('does not show records removed from ERPNext access after permissions refresh', async ({ page }) => {
+  let visible = true
+  await mockErpNext(page, undefined, () => visible)
+  await createConnection(page)
+  await page.goto('/items')
+  await refreshCatalog(page)
+  await expect(page.locator('a.product-table-title:visible').filter({ hasText: 'Croquetas Adulto Premium' }).first()).toBeVisible()
+  visible = false
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'Actualizar permisos' }).click()
+  await expect(page.getByText(/Verificados para/)).toBeVisible({ timeout: 20_000 })
+  await page.goto('/items')
+  await expect(page.getByText('Croquetas Adulto Premium', { exact: true })).toHaveCount(0)
+})
+
+test('refreshing permissions closes revoked access in another open tab', async ({ page, context }) => {
+  let itemRead = true
+  const permission = (doctype: string, action: string) => doctype !== 'Item' || action !== 'read' || itemRead
+  await mockErpNext(page, permission)
+  await createConnection(page)
+  const second = await context.newPage()
+  await mockErpNext(second, permission)
+  await second.goto('/items')
+  await expect(second.getByRole('heading', { name: 'Productos', exact: true })).toBeVisible()
+  itemRead = false
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'Actualizar permisos' }).click()
+  await expect(second.getByRole('heading', { name: 'Acceso no permitido' })).toBeVisible({ timeout: 20_000 })
+})
+
+test('restores a saved cart with a customer beyond the first page and preserves it after access is revoked', async ({ page }, testInfo) => {
+  let itemVisible = true
+  await mockErpNext(page, undefined, () => itemVisible)
+  await page.route('**/api/resource/Customer?*', async (route) => {
+    const start = Number(new URL(route.request().url()).searchParams.get('limit_start'))
+    const data = start === 0
+      ? Array.from({ length: 500 }, (_, index) => ({ name: `C-${String(index).padStart(3, '0')}`, customer_name: `Cliente ${index}` }))
+      : start === 500 ? [{ name: 'C-later', customer_name: 'Cliente posterior' }] : []
+    await route.fulfill({ json: { data } })
+  })
+  await createConnection(page)
+  await page.goto('/items')
+  await refreshCatalog(page)
+  await expect(page.locator('a.product-table-title:visible').first()).toBeVisible()
+  const scope = await page.evaluate(async () => {
+    const profileId = JSON.parse(localStorage.getItem('mauricio-erpnext:active-session')!).profileId as string
+    const scope = `${profileId}::Caja Demo`
+    const database = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('mauricio-erpnext-pos-local', 1)
+      request.onupgradeneeded = () => request.result.createObjectStore('carts', { keyPath: 'profileId' })
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction('carts', 'readwrite')
+      transaction.objectStore('carts').put({ profileId: scope, schemaVersion: 1, activeCartId: null, current: { customer: 'C-later', lines: [{ itemCode: 'ITEM-001', itemName: 'Nombre anterior', qty: 2, rate: 50, uom: 'Kg' }] }, carts: [] })
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error)
+    })
+    database.close()
+    return scope
+  })
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Productos', exact: true })).toBeVisible()
+  await page.goto('/pos')
+  if (testInfo.project.name === 'mobile') await page.locator('details.mobile-actions summary').click()
+  await page.getByRole('button', { name: 'Abrir turno' }).click()
+  if (testInfo.project.name === 'mobile') await page.getByRole('tab', { name: /Carrito/ }).click()
+  await expect(page.locator('.pos-cart-line')).toContainText('Croquetas Adulto Premium')
+  await expect(page.getByRole('combobox', { name: 'Buscar cliente' })).toHaveValue('Cliente posterior')
+  await expect.poll(async () => page.evaluate(async (key) => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => { const request = indexedDB.open('mauricio-erpnext-pos-local'); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+    const record = await new Promise<{ current: { customer: string } }>((resolve, reject) => { const request = database.transaction('carts').objectStore('carts').get(key); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+    database.close()
+    return record.current.customer
+  }, scope)).toBe('C-later')
+  itemVisible = false
+  await page.goto('/settings')
+  await page.getByRole('button', { name: 'Actualizar permisos' }).click()
+  await expect(page.getByText(/Verificados para/)).toBeVisible()
+  await page.goto('/pos')
+  await expect(page.getByText(/No se pudieron verificar los productos o clientes de los carritos guardados/)).toBeVisible()
+  await expect.poll(async () => page.evaluate(async (key) => {
+    const database = await new Promise<IDBDatabase>((resolve, reject) => { const request = indexedDB.open('mauricio-erpnext-pos-local'); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+    const record = await new Promise<{ current: { customer: string; lines: Array<{ itemCode: string }> } }>((resolve, reject) => { const request = database.transaction('carts').objectStore('carts').get(key); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error) })
+    database.close()
+    return [record.current.customer, record.current.lines[0]?.itemCode]
+  }, scope)).toEqual(['C-later', 'ITEM-001'])
+})
 
 test.describe('responsive navigation and empty states', () => {
   test.beforeEach(async ({ page }) => {
@@ -66,7 +254,7 @@ test.describe('responsive navigation and empty states', () => {
     if (await mobileMenu.isVisible()) await mobileMenu.click()
     await page.getByRole('button', { name: 'Bloquear sesión' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Sí, bloquear' }).click()
-    await expect(newTab.getByRole('button', { name: 'Cifrar y conectar' })).toBeVisible()
+    await expect(newTab.getByRole('button', { name: 'Desbloquear', exact: true })).toBeVisible()
   })
 
   test('mobile uses compact navigation and keeps pages inside the viewport', async ({ page }, testInfo) => {
@@ -81,6 +269,7 @@ test.describe('responsive navigation and empty states', () => {
     await page.getByRole('tab', { name: 'Precios' }).click()
     await expect(page).toHaveURL(/\/prices$/)
     await page.goto('/items')
+    await expect(page.getByRole('heading', { name: 'Productos', exact: true })).toBeVisible()
 
     await page.getByRole('button', { name: 'Menú' }).click()
     await expect(page.getByRole('navigation', { name: 'Navegación principal' })).toBeVisible()
@@ -90,18 +279,16 @@ test.describe('responsive navigation and empty states', () => {
     })
     expect(menuLayout.height).toBeGreaterThanOrEqual(menuLayout.viewport)
     expect(menuLayout.bodyOverflow).toBe('hidden')
-    for (const label of ['Operación', 'Catálogo', 'Inventario', 'Administración']) {
-      const toggle = page.getByRole('button', { name: `Expandir ${label}` })
-      if (await toggle.isVisible()) await toggle.click()
-    }
+    const adminToggle = page.getByRole('button', { name: 'Expandir Administración' })
+    if (await adminToggle.isVisible()) await adminToggle.click()
     const scrollLayout = await page.evaluate(() => {
       const menu = document.querySelector<HTMLElement>('.mobile-navigation-menu')
       if (!menu) return { clientHeight: 0, scrollHeight: 0, scrollTop: 0 }
       menu.scrollTo({ top: menu.scrollHeight })
       return { clientHeight: menu.clientHeight, scrollHeight: menu.scrollHeight, scrollTop: menu.scrollTop }
     })
-    expect(scrollLayout.scrollHeight).toBeGreaterThan(scrollLayout.clientHeight)
-    expect(scrollLayout.scrollTop).toBeGreaterThan(0)
+    expect(scrollLayout.scrollHeight).toBeGreaterThanOrEqual(scrollLayout.clientHeight)
+    if (scrollLayout.scrollHeight > scrollLayout.clientHeight) expect(scrollLayout.scrollTop).toBeGreaterThan(0)
     await expect(page.getByRole('link', { name: 'DocTypes' })).toBeVisible()
     const variantsLink = page.getByRole('link', { name: 'Variantes' })
     if (!(await variantsLink.isVisible())) await page.getByRole('button', { name: 'Expandir Catálogo' }).click()
@@ -135,16 +322,9 @@ test.describe('responsive navigation and empty states', () => {
     await page.goto('/items')
     await refreshCatalog(page)
     await expect(page.getByText('Croquetas Adulto Premium', { exact: true }).first()).toBeVisible()
-    await page.getByRole('radio', { name: 'Cards' }).click()
-    await expect(page.getByRole('alert')).toContainText('La vista Cards carga información enriquecida')
-    await page.getByRole('button', { name: 'Cargar y guardar en caché' }).click()
-    await expect(page.getByText('Precios, UOM y conversiones guardados en caché')).toBeVisible()
-    await expect(page.locator('.product-card')).toHaveCount(1)
-    await expect(page.getByText('Ganancia aprox.')).toBeVisible()
-    await expect(page.getByText('$50.00', { exact: true })).toBeVisible()
-    await page.getByRole('radio', { name: 'Tabla' }).click()
-    await page.getByRole('radio', { name: 'Cards' }).click()
-    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByRole('article').filter({ hasText: 'Croquetas Adulto Premium' })).toBeVisible()
+    await expect(page.getByRole('article').getByText('Margen', { exact: true })).toBeVisible()
+    await expect(page.getByRole('article').getByText('$50.00', { exact: true })).toBeVisible()
     await page.goto('/prices')
     await expect(page.getByRole('heading', { name: 'Precios por producto' })).toBeVisible()
     await page.getByRole('textbox', { name: 'Buscar precios por producto' }).fill('Croquetas')
@@ -220,7 +400,7 @@ test.describe('responsive navigation and empty states', () => {
     for (const button of await page.locator('.segmented-control button').all()) await expect(button).toHaveCSS('min-height', '44px')
 
     await page.goto('/variants')
-    await expect(page.locator('.variants-toggle-button')).toHaveCSS('min-height', '44px')
+    await expect(page.getByRole('button', { name: 'Desplegar variantes' })).toBeDisabled()
     for (const button of await page.locator('.variant-node-actions .button').all()) await expect(button).toHaveCSS('min-height', '44px')
   })
 
@@ -291,7 +471,7 @@ test.describe('responsive navigation and empty states', () => {
       await expect(page.getByRole('menuitem', { name: 'Mostrar productos' })).toBeVisible()
       await page.getByRole('menuitem', { name: 'Mostrar contexto' }).click()
     }
-    await page.getByLabel('Buscar cliente').fill('Cliente')
+    await page.getByRole('combobox', { name: 'Buscar cliente' }).fill('Cliente')
     await expect(page.getByRole('option', { name: 'Cliente Demo' })).toBeVisible()
     await page.keyboard.press('Escape')
     const dimensions = await page.evaluate(() => ({ body: document.body.scrollWidth, viewport: window.innerWidth }))

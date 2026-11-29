@@ -38,6 +38,14 @@ Local caches are kept in IndexedDB per profile. Successful edits may update an e
 
 The variant hierarchy virtualizes its roots when a search yields more than 200 nodes; small catalogs keep normal rendering for simple, accessible interaction.
 
+## ERPNext permissions
+
+Configure roles and DocType permissions in ERPNext's [Role Permission Manager](https://docs.frappe.io/erpnext/permissions). Use [User Permissions](https://docs.frappe.io/erpnext/user-permissions) to restrict records and document sharing to grant access to individual documents. Each connection uses the ERPNext user associated with its API credentials. Frappe remains responsible for authorizing every server request. ERPNext's **Permitted Documents for User** report can help check which records and actions are available.
+
+The app checks permissions once for each connection profile and reuses the saved result when a session starts or is restored. In **Settings → ERPNext permissions**, use **Refresh permissions** after changing access in ERPNext; other open tabs for the same profile recheck too. Navigation and actions reflect the last verified permissions, and existing records are checked individually where needed. A failed permission check leaves protected screens closed and offers a retry.
+
+On a permission refresh, previously downloaded server-backed caches are rebuilt in a separate scope from records currently visible to the user. Failed cache updates are reported and old records are not copied into that scope. Local POS carts and stock drafts remain saved if their references cannot be verified; they are not displayed or overwritten until verification succeeds. This isolation does not replace protecting access to the browser and its local storage.
+
 ## Requirements and development
 
 Use Node.js compatible with the project's Vite toolchain and npm.

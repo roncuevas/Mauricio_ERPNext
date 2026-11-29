@@ -6,11 +6,14 @@ import { localDate } from '../lib/sales-orders'
 import { queryKeys } from '../lib/query-keys'
 import type { PosProfile } from '../lib/types'
 import type { createErpNextClient } from '../lib/erpnext'
+import { canRefreshCache } from '../lib/permissions'
+import { usePermissions } from './permissions-provider'
 
 type Client = ReturnType<typeof createErpNextClient>
 
 export function useManagedCacheRefresh({ client, profileId, activeProfile, onSettled }: { client: Client; profileId: string; activeProfile?: PosProfile; onSettled?: () => void | Promise<unknown> }) {
   const { t } = useTranslation()
+  const { snapshot } = usePermissions()
   const queryClient = useQueryClient()
   const [busyIds, setBusyIds] = useState<ManagedCacheId[]>([])
   const [message, setMessage] = useState('')
@@ -26,6 +29,7 @@ export function useManagedCacheRefresh({ client, profileId, activeProfile, onSet
   const refresh = useMutation({ mutationFn: async ({ id, retryOnly }: { id: ManagedCacheId; retryOnly?: boolean }) => runManagedCacheRefresh(id, context, (progress) => setMessage(progress), retryOnly), onSuccess: async (_result, variables) => { await settle([variables.id]); setMessage(t('cache.updateMessage', { label: t(`cache.labels.${variables.id}`) })) }, onError: async (reason, variables) => { setMessage(''); setError(reason instanceof Error ? reason.message : t('errors.unknown')); await settle([variables.id]) } })
 
   async function refreshOne(id: ManagedCacheId, retryOnly = false) {
+    if (!canRefreshCache(snapshot, id)) { setError(t('settings.permissions.deniedDescription')); return }
     if (contextCacheIds.includes(id) && !activeProfile?.company) { setError(t('cache.contextRequired')); return }
     setError(''); setBusyIds((current) => [...current, id])
     try { await refresh.mutateAsync({ id, retryOnly }) } catch { /* error state set by the mutation */ } finally { setBusyIds((current) => current.filter((value) => value !== id)) }
@@ -33,9 +37,9 @@ export function useManagedCacheRefresh({ client, profileId, activeProfile, onSet
 
   async function refreshMany(ids: ManagedCacheId[] = managedCacheOrder) {
     const allowed = managedCacheIdsForContext(activeProfile)
-    const refreshableIds = ids.filter((id) => allowed.includes(id))
+    const refreshableIds = ids.filter((id) => allowed.includes(id) && canRefreshCache(snapshot, id))
     const skippedCount = ids.length - refreshableIds.length
-    if (!refreshableIds.length) { setError(t('cache.contextRequired')); return }
+    if (!refreshableIds.length) { setError(t('settings.permissions.deniedDescription')); return }
     setError(''); setMessage(t('cache.updating')); setBusyIds(refreshableIds)
     const results = await Promise.allSettled(refreshableIds.map((id) => runManagedCacheRefresh(id, context, (progress) => setMessage(progress))))
     const failed = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
@@ -52,8 +56,11 @@ export function useManagedCacheRefresh({ client, profileId, activeProfile, onSet
 // downloads the same fields, applies the same fallbacks and updates the same caches.
 export function useCatalogCacheRefresh({ client, profileId, onProgress }: { client: Client; profileId: string; onProgress?: (message: string) => void }) {
   const queryClient = useQueryClient()
+  const { snapshot } = usePermissions()
+  const { t } = useTranslation()
   return useMutation({
     mutationFn: async (ids: ManagedCacheId[]) => {
+      if (ids.some((id) => !canRefreshCache(snapshot, id))) throw new Error(t('settings.permissions.deniedDescription'))
       const context: ManagedRefreshContext = { client, profileId, date: localDate() }
       for (const id of ids) await runManagedCacheRefresh(id, context, onProgress)
       return ids

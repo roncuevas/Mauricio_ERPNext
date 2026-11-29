@@ -15,6 +15,9 @@ import { AdvancedOptionsCard, ConfirmSummary, DraftRestoredNotice, LinesEmpty, P
 import { StockItemPicker } from '../components/stock-item-picker'
 import { useLineEntryKeys, useStockDraft } from '../components/use-stock-document'
 import { useStockItems } from '../components/use-stock-items'
+import { usePermissions } from '../components/permissions-provider'
+import { useDocumentPermissions } from '../components/use-document-permissions'
+import { baseProfileId } from '../lib/cache-scope'
 import { createErpNextClient } from '../lib/erpnext'
 import { purchaseReceiptPayload, purchaseUomOptions, suggestPurchaseRate, type RateSuggestion } from '../lib/purchase-receipt'
 import { localPostingNow, refreshStockBins, saveAndSubmit, stockErrorMessage, stockBackPath } from '../lib/stock'
@@ -31,6 +34,7 @@ type ReceiptDraft = { supplier: string; warehouseName: string; deliveryNote: str
 const quantity = (value: number) => value.toLocaleString('es-MX', { maximumFractionDigits: 3 })
 
 export function PurchaseReceiptPage({ client, profileId }: { client: Client; profileId: string }) {
+  const { can } = usePermissions()
   const { t } = useTranslation()
   const navigate = useNavigate(); const queryClient = useQueryClient(); const [searchParams] = useSearchParams(); const fieldId = useId()
   const { cache, items, itemsByName, warehouses, isLoading } = useStockItems(profileId)
@@ -43,13 +47,18 @@ export function PurchaseReceiptPage({ client, profileId }: { client: Client; pro
   const warehouseParam = searchParams.get('warehouse') ?? ''; const itemParam = searchParams.get('item') ?? ''
   const initialDraft = useCallback((): ReceiptDraft => ({ supplier: '', warehouseName: warehouseParam, deliveryNote: '', lines: [] }), [warehouseParam])
   // A product opened from Pendientes joins a saved receipt of the same warehouse; a receipt of another warehouse is not mixed in.
-  const { draft, update, clear, restored, dismissRestored } = useStockDraft<ReceiptDraft>(`mauricio:${profileId}:draft:purchase-receipt`, initialDraft, (saved) => !warehouseParam || saved.warehouseName === warehouseParam)
+  const { draft, update, clear, restored, dismissRestored, pending: draftPending, blocked: draftBlocked } = useStockDraft<ReceiptDraft>(`mauricio:${baseProfileId(profileId)}:draft:purchase-receipt`, initialDraft, (saved) => !warehouseParam || saved.warehouseName === warehouseParam, {
+    ready: !isLoading && !suppliersQuery.isPending,
+    canRestore: (saved) => (!saved.warehouseName || warehouses.some((warehouse) => warehouse.name === saved.warehouseName)) && (!saved.supplier || suppliers.some((supplier) => supplier.name === saved.supplier)) && saved.lines.every((line) => itemsByName.has(line.itemCode)),
+  })
   const { supplier, warehouseName, deliveryNote, lines } = draft
 
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [customPosting, setCustomPosting] = useState(false); const [posting, setPosting] = useState(localPostingNow)
   const [trackRejected, setTrackRejected] = useState(false); const [rejectedWarehouse, setRejectedWarehouse] = useState(''); const [remarks, setRemarks] = useState('')
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [draftName, setDraftName] = useState('')
+  const documentPermissions = useDocumentPermissions(client, 'Purchase Receipt', draftName || undefined, ['write', 'submit'])
+  const canSubmit = draftName ? documentPermissions.can('write') && documentPermissions.can('submit') : can('Purchase Receipt', 'create') && can('Purchase Receipt', 'submit')
   const tableRef = useRef<HTMLDivElement>(null); const pickerRef = useRef<HTMLInputElement>(null); const pendingFocus = useRef('')
 
   const warehouse = warehouses.find((candidate) => candidate.name === warehouseName)
@@ -100,6 +109,7 @@ export function PurchaseReceiptPage({ client, profileId }: { client: Client; pro
   const backLabel = backPath.startsWith('/pendientes') ? t('pricesPage.backToPending') : t('stockPage.backToStock')
 
   async function submit() {
+    if (!canSubmit) { setError(t('settings.permissions.deniedDescription')); return }
     setError('')
     let payload: ReturnType<typeof purchaseReceiptPayload>
     try {
@@ -140,8 +150,9 @@ export function PurchaseReceiptPage({ client, profileId }: { client: Client; pro
   }
 
   const header = <PageHeader title={t('receiptPage.title')} description={t('receiptPage.description')} action={<ButtonLink to={backPath} variant="secondary">{backLabel}</ButtonLink>} />
-  if (isLoading || suppliersQuery.isLoading) return <section className="stock-document">{header}<div className="stock-document-loading" aria-busy="true" aria-label={t('stockPage.loadingCatalog')}><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-32 w-full" /></div></section>
+  if (isLoading || suppliersQuery.isLoading || draftPending) return <section className="stock-document">{header}<div className="stock-document-loading" aria-busy="true" aria-label={t('stockPage.loadingCatalog')}><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-32 w-full" /></div></section>
   if (!cache) return <section className="stock-document">{header}<Notice tone="info">{t('stockPage.downloadFirst')}</Notice></section>
+  if (draftBlocked) return <section className="stock-document">{header}<Notice tone="warning">{t('stockPage.savedDraftNotVerified')}</Notice></section>
 
   const columns: ResponsiveColumn[] = [
     { id: 'product', label: t('stockPage.product') },
@@ -234,7 +245,7 @@ export function PurchaseReceiptPage({ client, profileId }: { client: Client; pro
 
       {draftName && error && <Notice tone="warning">{t('stockPage.draftPending', { name: draftName })}</Notice>}
       {error && <Notice>{error}</Notice>}
-      <StockSubmitBar backPath={backPath} busy={busy} disabled={!warehouse || !supplier || !ready.length} onSubmit={submit} label={draftName ? t('stockPage.retrySubmit', { name: draftName }) : t('receiptPage.submit', { count: ready.length })} />
+      <StockSubmitBar backPath={backPath} busy={busy} disabled={!warehouse || !supplier || !ready.length || !canSubmit} onSubmit={submit} label={draftName ? t('stockPage.retrySubmit', { name: draftName }) : t('receiptPage.submit', { count: ready.length })} />
     </form>
   </section>
 }

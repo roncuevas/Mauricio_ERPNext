@@ -1,3 +1,5 @@
+import { baseProfileId } from './cache-scope'
+
 export const PRODUCT_TABLE_CONFIG_VERSION = 1
 export const PRODUCT_TABLE_CONFIG_KEY_PREFIX = 'mauricio-erpnext:product-table-config:v1:'
 
@@ -61,11 +63,11 @@ export function normalizeProductTableConfig(value: unknown): ProductTableConfig 
 }
 
 export function readProductTableConfig(profileId: string): ProductTableConfig {
-  try { return normalizeProductTableConfig(JSON.parse(localStorage.getItem(`${PRODUCT_TABLE_CONFIG_KEY_PREFIX}${profileId}`) ?? 'null')) } catch { return defaultProductTableConfig() }
+  try { return normalizeProductTableConfig(JSON.parse(localStorage.getItem(`${PRODUCT_TABLE_CONFIG_KEY_PREFIX}${baseProfileId(profileId)}`) ?? 'null')) } catch { return defaultProductTableConfig() }
 }
 
 export function writeProductTableConfig(profileId: string, value: ProductTableConfig) {
   const normalized = normalizeProductTableConfig(value)
-  localStorage.setItem(`${PRODUCT_TABLE_CONFIG_KEY_PREFIX}${profileId}`, JSON.stringify(normalized))
+  localStorage.setItem(`${PRODUCT_TABLE_CONFIG_KEY_PREFIX}${baseProfileId(profileId)}`, JSON.stringify(normalized))
   return normalized
 }

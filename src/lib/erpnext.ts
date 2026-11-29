@@ -11,6 +11,8 @@ export class ErpNextImageUploadError extends Error {
   }
 }
 
+export type ErpNextPermission = 'read' | 'write' | 'create' | 'delete' | 'submit' | 'cancel' | 'amend' | 'print' | 'email' | 'report' | 'export' | 'import' | 'share' | 'select'
+
 export function createErpNextClient(connection: ConnectionProfile) {
   const baseUrl = connection.baseUrl.replace(/\/+$/, '')
 
@@ -125,6 +127,16 @@ export function createErpNextClient(connection: ConnectionProfile) {
     async setItemImage(itemName: string, imageUrl: string) { return setItemImage(itemName, imageUrl) },
     async uploadItemImage(itemName: string, file: File) { return uploadItemImage(itemName, file) },
     async getCurrentUser() { return request<string>('/api/method/frappe.auth.get_logged_user') },
+    async hasPermission(doctype: string, permission: ErpNextPermission, docname = '') {
+      const result = await request<{ has_permission?: unknown }>('/api/method/frappe.client.has_permission', { method: 'POST', body: JSON.stringify({ doctype, docname, perm_type: permission }) })
+      if (result.has_permission !== true && result.has_permission !== false && result.has_permission !== 0 && result.has_permission !== 1) throw new Error('ERPNext devolvió una respuesta de permisos inválida.')
+      return result.has_permission === true || result.has_permission === 1
+    },
+    async getDocumentPermissions(doctype: string, docname: string) {
+      const result = await request<{ permissions?: unknown }>('/api/method/frappe.client.get_doc_permissions', { method: 'POST', body: JSON.stringify({ doctype, docname }) })
+      if (!result.permissions || typeof result.permissions !== 'object' || Array.isArray(result.permissions)) throw new Error('ERPNext devolvió una respuesta de permisos inválida.')
+      return result.permissions as Record<string, unknown>
+    },
     async getUserProfile(user: string) { return request<ErpNextUserProfile>(`/api/resource/User/${encodeURIComponent(user)}`) },
     async callMethod<T>(method: string, args: Record<string, unknown> = {}) { return request<T>(`/api/method/${method}`, { method: 'POST', body: JSON.stringify(args) }) },
     async listDocuments<T>(doctype: string, options: ListOptions = {}): Promise<ListResult<T>> {

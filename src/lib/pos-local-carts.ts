@@ -1,12 +1,16 @@
 import { createCacheStore } from './indexed-db'
-import type { LocalPosCart, LocalPosCartsCache, PosCartLine } from './types'
+import type { CachedItem, LocalPosCart, LocalPosCartsCache, PosCartLine } from './types'
+import type { ErpNextClient } from './erpnext'
+import { listAllDocuments } from './pagination'
 
 /** Where saved POS carts live, keyed by `localCartsScope`. */
 export const posCartsLocation = { databaseName: 'mauricio-erpnext-pos-local', storeName: 'carts' }
 const store = createCacheStore<LocalPosCartsCache>(posCartsLocation)
 
+import { baseProfileId } from './cache-scope'
+
 export function localCartsScope(profileId: string, posProfileName: string) {
-  return `${profileId}::${posProfileName}`
+  return `${baseProfileId(profileId)}::${posProfileName}`
 }
 
 export function emptyLocalCarts(profileId: string, posProfileName: string): LocalPosCartsCache {
@@ -31,3 +35,21 @@ export async function readLocalPosCarts(profileId: string, posProfileName: strin
 }
 
 export function writeLocalPosCarts(cache: LocalPosCartsCache) { return store.write(cache) }
+
+/** A saved cart can reference any accessible customer, including beyond the first page. */
+export function loadPosCustomers(client: ErpNextClient) {
+  return listAllDocuments<{ name: string; customer_name?: string }>(client, 'Customer', {
+    fields: ['name', 'customer_name'], filters: [['disabled', '=', 0]], orderBy: 'name asc',
+  })
+}
+
+/** Verify the references before showing saved work; never mutate the stored draft on failure. */
+export function verifyLocalPosCarts(cache: LocalPosCartsCache, items: readonly CachedItem[], customers: readonly { name: string }[]): LocalPosCartsCache {
+  const carts = [cache.current, ...cache.carts]
+  const itemNames = [...new Set(carts.flatMap((cart) => cart.lines.map((line) => line.itemCode)).filter(Boolean))]
+  const allowedItems = new Map(items.map((item) => [item.name, item.item_name || item.name]))
+  const allowedCustomers = new Set(customers.map((customer) => customer.name))
+  if (itemNames.some((name) => !allowedItems.has(name)) || carts.some((cart) => cart.customer && !allowedCustomers.has(cart.customer))) throw new Error('Local cart references could not be verified')
+  const sanitize = <T extends { lines: PosCartLine[] }>(cart: T): T => ({ ...cart, lines: cart.lines.map((line) => ({ ...line, itemName: allowedItems.get(line.itemCode) ?? line.itemCode })) })
+  return { ...cache, current: sanitize(cache.current), carts: cache.carts.map(sanitize) }
+}

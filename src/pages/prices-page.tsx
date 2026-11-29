@@ -21,6 +21,8 @@ import { PriceBulkToolbar } from '../components/price-bulk-toolbar'
 import { useListPage } from '../components/use-list-page'
 import { VirtualizedCollection } from '../components/virtualized-collection'
 import { useCatalogCacheRefresh } from '../components/use-managed-cache-refresh'
+import { useDocumentPermissions } from '../components/use-document-permissions'
+import { usePermissions } from '../components/permissions-provider'
 
 type Client = ReturnType<typeof createErpNextClient>
 const defaultStockUomOption = '__default_stock_uom__'
@@ -134,6 +136,8 @@ type PriceEditorProps = { client: Client; item: VariantItem; price?: ItemPrice; 
 
 function PriceEditor({ client, item, price, prices, priceLists, defaultPriceList, defaultKind, defaultUom, returnTo, onSaved, onClose }: PriceEditorProps) {
   const { t, i18n } = useTranslation()
+  const permission = useDocumentPermissions(client, 'Item Price', price?.name, ['write'])
+  const editable = permission.can(price ? 'write' : 'create')
   const uomInputId = useId()
   const availableUoms = Array.from(new Set([item.stock_uom, ...(item.uoms ?? []).map((option) => option.uom), price?.uom].filter((option): option is string => Boolean(option))))
   const [kind, setKind] = useState<'buying' | 'selling'>(price?.buying ? 'buying' : defaultKind ?? 'selling')
@@ -162,7 +166,7 @@ function PriceEditor({ client, item, price, prices, priceLists, defaultPriceList
   const duplicateMessage = (duplicatePrice: Pick<ItemPrice, 'price_list' | 'uom'>) => t('pricesPage.duplicatePrice', { list: duplicatePrice.price_list || t('pricesPage.noList'), uom: priceUomLabel(duplicatePrice, t('pricesPage.defaultStockUom', { uom: item.stock_uom || '—' })) })
 
   async function savePrice() {
-    if (saveInProgress.current) return
+    if (saveInProgress.current || !editable) return
     saveInProgress.current = true
     setBusy(true)
     setError('')
@@ -183,12 +187,15 @@ function PriceEditor({ client, item, price, prices, priceLists, defaultPriceList
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
+    if (!editable) return
     if (priceDeviation) { setConfirmationOpen(true); return }
     void savePrice()
   }
 
   return <div id="price-editor" className="card mb-5 border-blue-200 p-5">
     <div className="mb-4 flex items-start justify-between gap-3"><div><h2 className="text-lg font-bold">{price ? t('pricesPage.editPrice') : t('pricesPage.addPrice')}</h2><p className="muted">{item.item_name || item.name} · {item.name}</p></div><Button type="button" variant="secondary" onClick={onClose}>{t('common.close')}</Button></div>
+    {permission.error && <Notice tone="error">{t('settings.permissions.failed')}</Notice>}
+    {!permission.loading && !editable && <Notice>{t('settings.permissions.deniedDescription')}</Notice>}
     {error && <div className="mb-4"><Notice>{error}</Notice></div>}
     <form className="grid gap-4 sm:grid-cols-2" onSubmit={handleSubmit}>
       <section className="grid gap-3 sm:col-span-2" aria-labelledby="price-details-title">
@@ -211,7 +218,7 @@ function PriceEditor({ client, item, price, prices, priceLists, defaultPriceList
           {kind === 'selling' ? <Field label={t('common.customer')}><Input value={customer} onChange={(event) => setCustomer(event.target.value)} placeholder={t('pricesPage.customerPlaceholder')} /></Field> : <Field label={t('common.supplier')}><Input value={supplier} onChange={(event) => setSupplier(event.target.value)} placeholder={t('pricesPage.supplierPlaceholder')} /></Field>}
         </div>
       </details>
-      <div className="flex flex-wrap justify-end gap-2 sm:col-span-2"><Button type="button" variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button type="submit" disabled={busy || Boolean(duplicate)}>{busy ? <><Spinner /> <span className="ml-2">{t('common.save')}</span></> : t('pricesPage.savePrice')}</Button></div>
+      <div className="flex flex-wrap justify-end gap-2 sm:col-span-2"><Button type="button" variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button type="submit" disabled={busy || Boolean(duplicate) || !editable}>{busy ? <><Spinner /> <span className="ml-2">{t('common.save')}</span></> : t('pricesPage.savePrice')}</Button></div>
     </form>
     <AlertDialog open={confirmationOpen} onOpenChange={setConfirmationOpen}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{t('pricesPage.priceDeviationTitle')}</AlertDialogTitle><AlertDialogDescription>{t('pricesPage.priceDeviationDescription', { warning: priceDeviation })}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel asChild><Button type="button" variant="secondary">{t('common.cancel')}</Button></AlertDialogCancel><AlertDialogAction asChild><Button type="button" onClick={() => void savePrice()}>{t('pricesPage.confirmPriceAnyway')}</Button></AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </div>
@@ -351,6 +358,7 @@ export function PricesPage({ client, profileId }: { client: Client; profileId: s
 
 export function PriceManagementPage({ client, profileId }: { client: Client; profileId: string }) {
   const { t, i18n } = useTranslation()
+  const { can } = usePermissions()
   const { itemName } = useParams<{ itemName: string }>()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
@@ -383,5 +391,5 @@ export function PriceManagementPage({ client, profileId }: { client: Client; pro
   if (pricesQuery.isPending || variantsQuery.isPending || itemQuery.isLoading) return <section><Spinner /></section>
   if (!item && itemQuery.isError) return <section><CatalogErrorNotice error={itemQuery.error} /><Button className="mt-3" type="button" variant="secondary" onClick={() => navigate(returnToPrices)}>{returnLabel}</Button></section>
   if (!item) return <section><Notice>{t('pricesPage.productNotFound')}</Notice><Button className="mt-3" type="button" variant="secondary" onClick={() => navigate(returnToPrices)}>{returnLabel}</Button></section>
-  return <section className="price-management-workspace"><PageHeader title={editingPrice ? t('pricesPage.editPrice') : t('pricesPage.addPrice')} description={t('pricesPage.managementDescription', { item: item.item_name || item.name })} action={<Button type="button" variant="secondary" onClick={() => navigate(returnToPrices)}>{returnLabel}</Button>} /><div className="price-management-summary"><div><span className="price-management-label">{t('common.product')}</span><strong>{item.item_name || item.name}</strong><code>{item.name}</code></div><div><span className="price-management-label">{t('pricesPage.existingPrices')}</span><strong>{existingPrices.length}</strong></div><Button type="button" variant="secondary" onClick={() => setEditingPriceName('')}>{t('pricesPage.addAnother')}</Button></div><div className="price-management-existing"><div className="price-management-section-heading"><h2>{t('pricesPage.currentPrices')}</h2><span>{existingPrices.length}</span></div>{existingPrices.length ? existingPrices.map((price) => <div className={`price-management-entry${price.name === editingPriceName ? ' price-management-entry-active' : ''}`} key={price.name}><div><span className={`price-kind ${price.buying ? 'price-kind-buying' : 'price-kind-selling'}`}>{price.buying ? t('pricesPage.buying') : t('pricesPage.selling')}</span><strong>{money(price, i18n.language)}</strong></div><div><span>{price.price_list || t('pricesPage.noList')}</span><span>{t('pricesPage.uomLabel')} {priceUomLabel(price, t('pricesPage.defaultStockUom', { uom: item.stock_uom || '—' }))}</span><PriceValidity price={price} />{price.buying ? <span>{t('common.supplier')}: {price.supplier || t('pricesPage.general')}</span> : price.customer ? <span>{t('common.customer')}: {price.customer}</span> : null}</div><Button type="button" variant="secondary" onClick={() => setEditingPriceName(price.name)}>{t('common.edit')}</Button></div>) : <p className="muted">{t('pricesPage.noSavedPrices')}</p>}</div>{message && <Notice tone="info">{message}</Notice>}{priceListsQuery.isError && <CatalogErrorNotice error={priceListsQuery.error} onRetry={() => { void priceListsQuery.refetch() }} />}<PriceEditor key={`${item.name}-${editingPrice?.name ?? 'new'}`} client={client} item={item} price={editingPrice} prices={existingPrices} priceLists={priceListsQuery.data ?? []} defaultPriceList={searchParams.get('priceList') ?? undefined} defaultKind={searchParams.get('kind') === 'buying' ? 'buying' : searchParams.get('kind') === 'selling' ? 'selling' : undefined} defaultUom={searchParams.get('uom') ?? undefined} returnTo={`${location.pathname}${location.search}`} onSaved={savePrice} onClose={() => navigate(returnToPrices)} /></section>
+  return <section className="price-management-workspace"><PageHeader title={editingPrice ? t('pricesPage.editPrice') : t('pricesPage.addPrice')} description={t('pricesPage.managementDescription', { item: item.item_name || item.name })} action={<Button type="button" variant="secondary" onClick={() => navigate(returnToPrices)}>{returnLabel}</Button>} /><div className="price-management-summary"><div><span className="price-management-label">{t('common.product')}</span><strong>{item.item_name || item.name}</strong><code>{item.name}</code></div><div><span className="price-management-label">{t('pricesPage.existingPrices')}</span><strong>{existingPrices.length}</strong></div>{can('Item Price', 'create') && <Button type="button" variant="secondary" onClick={() => setEditingPriceName('')}>{t('pricesPage.addAnother')}</Button>}</div><div className="price-management-existing"><div className="price-management-section-heading"><h2>{t('pricesPage.currentPrices')}</h2><span>{existingPrices.length}</span></div>{existingPrices.length ? existingPrices.map((price) => <div className={`price-management-entry${price.name === editingPriceName ? ' price-management-entry-active' : ''}`} key={price.name}><div><span className={`price-kind ${price.buying ? 'price-kind-buying' : 'price-kind-selling'}`}>{price.buying ? t('pricesPage.buying') : t('pricesPage.selling')}</span><strong>{money(price, i18n.language)}</strong></div><div><span>{price.price_list || t('pricesPage.noList')}</span><span>{t('pricesPage.uomLabel')} {priceUomLabel(price, t('pricesPage.defaultStockUom', { uom: item.stock_uom || '—' }))}</span><PriceValidity price={price} />{price.buying ? <span>{t('common.supplier')}: {price.supplier || t('pricesPage.general')}</span> : price.customer ? <span>{t('common.customer')}: {price.customer}</span> : null}</div>{can('Item Price', 'write') && <Button type="button" variant="secondary" onClick={() => setEditingPriceName(price.name)}>{t('common.edit')}</Button>}</div>) : <p className="muted">{t('pricesPage.noSavedPrices')}</p>}</div>{message && <Notice tone="info">{message}</Notice>}{priceListsQuery.isError && <CatalogErrorNotice error={priceListsQuery.error} onRetry={() => { void priceListsQuery.refetch() }} />}<PriceEditor key={`${item.name}-${editingPrice?.name ?? 'new'}`} client={client} item={item} price={editingPrice} prices={existingPrices} priceLists={priceListsQuery.data ?? []} defaultPriceList={searchParams.get('priceList') ?? undefined} defaultKind={searchParams.get('kind') === 'buying' ? 'buying' : searchParams.get('kind') === 'selling' ? 'selling' : undefined} defaultUom={searchParams.get('uom') ?? undefined} returnTo={`${location.pathname}${location.search}`} onSaved={savePrice} onClose={() => navigate(returnToPrices)} /></section>
 }

@@ -22,6 +22,8 @@ export async function mockStock(page: Page) {
     const request = route.request()
     const url = decodeURIComponent(request.url())
     if (url.includes('frappe.auth.get_logged_user')) return route.fulfill({ json: { message: 'Administrator' } })
+    if (url.includes('frappe.client.has_permission')) return route.fulfill({ json: { message: { has_permission: true } } })
+    if (url.includes('frappe.client.get_doc_permissions')) return route.fulfill({ json: { message: { permissions: { read: 1, write: 1, create: 1, submit: 1, cancel: 1, amend: 1, delete: 1, print: 1, email: 1 } } } })
     if (url.includes('frappe.client.submit')) { submitted.push(JSON.parse(JSON.parse(request.postData() ?? '{}').doc).name); return route.fulfill({ json: { message: { docstatus: 1 } } }) }
     for (const [doctype, name] of [['Stock Reconciliation', 'MAT-RECO-0001'], ['Purchase Receipt', 'MAT-PRE-0001']]) {
       if (!url.includes(`/api/resource/${doctype}`)) continue

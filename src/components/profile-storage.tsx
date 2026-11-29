@@ -11,6 +11,7 @@ import { clearProfileData, listProfilesWithData, measureProfileData, type Profil
 import { readProfiles } from '../lib/storage'
 import { queryKeys } from '../lib/query-keys'
 import type { StoredProfile } from '../lib/types'
+import { belongsToProfile } from '../lib/cache-scope'
 
 /** Bytes as B, KB, MB or GB, with one decimal from megabytes up, in the interface language. */
 function formatBytes(bytes: number, language: string) {
@@ -66,7 +67,7 @@ function useProfileStorage(activeProfileId?: string) {
     mutationFn: async ({ ids, everything }: { ids: string[]; everything: boolean }) => { for (const id of ids) await clearProfileData(id, { everything }) },
     onSuccess: async (_result, { ids }) => {
       // Screens of the open profile read from the cache it just lost: start them over from the now empty cache.
-      if (activeProfileId && ids.includes(activeProfileId)) await queryClient.resetQueries({ predicate: (query) => query.queryKey.includes(activeProfileId) })
+      if (activeProfileId && ids.includes(activeProfileId)) await queryClient.resetQueries({ predicate: (query) => query.queryKey.some((key) => typeof key === 'string' && belongsToProfile(key, activeProfileId)) })
     },
     onSettled: () => queryClient.invalidateQueries({ queryKey: queryKeys.settings.profileStorage() }),
   })

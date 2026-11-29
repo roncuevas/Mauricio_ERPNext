@@ -9,6 +9,7 @@ import type { ItemPrice, ItemPriceCatalogCache } from '../lib/types'
 import { queryKeys } from '../lib/query-keys'
 import { createErpNextClient } from '../lib/erpnext'
 import { useQueryClient } from '@tanstack/react-query'
+import { usePermissions } from './permissions-provider'
 
 type Client = ReturnType<typeof createErpNextClient>
 type Operation = 'fixed' | 'percent' | 'csv'
@@ -30,6 +31,7 @@ export function PriceBulkToolbar({ client, profileId, prices, selectedPrices, on
   onRefresh: () => void
 }) {
   const { t, i18n } = useTranslation()
+  const { can } = usePermissions()
   const queryClient = useQueryClient()
   const fileInput = useRef<HTMLInputElement>(null)
   const [operation, setOperation] = useState<Exclude<Operation, 'csv'> | null>(null)
@@ -96,7 +98,7 @@ export function PriceBulkToolbar({ client, profileId, prices, selectedPrices, on
   }
 
   async function applyPreview() {
-    if (!preview || isApplying) return
+    if (!preview || isApplying || !can('Item Price', 'write')) return
     setIsApplying(true)
     setProgress(0)
     setInputError('')
@@ -108,6 +110,7 @@ export function PriceBulkToolbar({ client, profileId, prices, selectedPrices, on
       setProgress(index + 1)
       let current: ItemPrice
       try {
+        if (!(await client.hasPermission('Item Price', 'write', change.price.name))) throw new Error(t('settings.permissions.deniedDescription'))
         current = await client.getDocument<ItemPrice>('Item Price', change.price.name)
         if (!bulkPriceSnapshotMatches(change.price, current)) {
           failures.push({ name: change.price.name, reason: t('bulkPricing.changed') })
@@ -160,10 +163,10 @@ export function PriceBulkToolbar({ client, profileId, prices, selectedPrices, on
     <div className="flex flex-wrap items-center gap-2">
       <strong>{t('bulkPricing.selectionCount', { count: selectedPrices.length })}</strong>
       <Button type="button" size="compact" variant="secondary" onClick={onSelectAll} disabled={prices.length === selectedPrices.length || isApplying}>{t('bulkPricing.selectAll', { count: prices.length })}</Button>
-      <Button type="button" size="compact" variant="secondary" onClick={() => startOperation('fixed')} disabled={!selectedPrices.length || hasMixedCurrencies || isApplying}>{t('bulkPricing.setFixed')}</Button>
-      <Button type="button" size="compact" variant="secondary" onClick={() => startOperation('percent')} disabled={!selectedPrices.length || isApplying}>{t('bulkPricing.applyPercent')}</Button>
+      <Button type="button" size="compact" variant="secondary" onClick={() => startOperation('fixed')} disabled={!can('Item Price', 'write') || !selectedPrices.length || hasMixedCurrencies || isApplying}>{t('bulkPricing.setFixed')}</Button>
+      <Button type="button" size="compact" variant="secondary" onClick={() => startOperation('percent')} disabled={!can('Item Price', 'write') || !selectedPrices.length || isApplying}>{t('bulkPricing.applyPercent')}</Button>
       <Button type="button" size="compact" variant="secondary" onClick={exportSelected} disabled={!selectedPrices.length || isApplying}>{t('bulkPricing.export')}</Button>
-      <Button type="button" size="compact" variant="secondary" onClick={() => fileInput.current?.click()} disabled={isApplying}>{t('bulkPricing.import')}</Button>
+      <Button type="button" size="compact" variant="secondary" onClick={() => fileInput.current?.click()} disabled={!can('Item Price', 'write') || isApplying}>{t('bulkPricing.import')}</Button>
       <input ref={fileInput} type="file" accept=".csv,text/csv" className="sr-only" aria-label={t('bulkPricing.import')} onChange={readImportFile} />
       <Button type="button" size="compact" variant="secondary" onClick={onClearSelection} disabled={!selectedPrices.length || isApplying}>{t('bulkPricing.clearSelection')}</Button>
     </div>

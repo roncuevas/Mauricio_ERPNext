@@ -10,13 +10,26 @@ function readDraft<T>(key: string): T | null {
  * Form state that survives leaving the page within this tab (sessionStorage, scoped by profile), so moving between
  * tabs never throws away a half-finished count. Closing the tab with pending lines asks the browser to confirm.
  */
-export function useStockDraft<T extends { lines: unknown[] }>(key: string, initial: () => T, restoreIf: (draft: T) => boolean = () => true) {
-  const [restored, setRestored] = useState(() => { const draft = readDraft<T>(key); return Boolean(draft?.lines.length && restoreIf(draft)) })
-  const [state, setState] = useState<T>(() => { const draft = readDraft<T>(key); return draft?.lines.length && restoreIf(draft) ? draft : initial() })
+export function useStockDraft<T extends { lines: unknown[] }>(key: string, initial: () => T, restoreIf: (draft: T) => boolean, validation: { ready: boolean; canRestore: (draft: T) => boolean }) {
+  const [restored, setRestored] = useState(false)
+  const [state, setState] = useState<T>(initial)
+  const [status, setStatus] = useState<'pending' | 'ready' | 'blocked'>('pending')
 
   useEffect(() => {
+    if (status === 'ready' || !validation.ready) return
+    const saved = readDraft<T>(key)
+    if (saved?.lines.length) {
+      if (!restoreIf(saved) || !validation.canRestore(saved)) { if (status !== 'blocked') setStatus('blocked'); return }
+      setState(saved)
+      setRestored(true)
+    }
+    setStatus('ready')
+  }, [key, restoreIf, status, validation])
+
+  useEffect(() => {
+    if (status !== 'ready') return
     try { if (state.lines.length) window.sessionStorage.setItem(key, JSON.stringify(state)); else window.sessionStorage.removeItem(key) } catch { /* storage unavailable: the form still works */ }
-  }, [key, state])
+  }, [key, state, status])
 
   useEffect(() => {
     if (!state.lines.length) return
@@ -27,7 +40,7 @@ export function useStockDraft<T extends { lines: unknown[] }>(key: string, initi
 
   const clear = useCallback(() => { try { window.sessionStorage.removeItem(key) } catch { /* ignore */ } setRestored(false); setState({ ...initial(), lines: [] }) }, [initial, key])
   const update = useCallback((patch: Partial<T> | ((current: T) => Partial<T>)) => setState((current) => ({ ...current, ...(typeof patch === 'function' ? patch(current) : patch) })), [])
-  return { draft: state, update, clear, restored, dismissRestored: () => setRestored(false) }
+  return { draft: state, update, clear, restored, pending: status === 'pending', blocked: status === 'blocked', dismissRestored: () => setRestored(false) }
 }
 
 /**

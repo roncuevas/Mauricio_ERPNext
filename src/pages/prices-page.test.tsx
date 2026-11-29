@@ -7,6 +7,7 @@ import { PriceManagementPage } from './prices-page'
 import { queryKeys } from '../lib/query-keys'
 
 vi.mock('react-i18next', () => ({ initReactI18next: { type: '3rdParty', init: () => {} }, useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'es' } }) }))
+vi.mock('../components/permissions-provider', () => ({ usePermissions: () => ({ snapshot: { checkedAt: 'test' }, can: () => true }) }))
 
 beforeAll(() => {
   ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true

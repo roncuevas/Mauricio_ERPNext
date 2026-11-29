@@ -16,6 +16,9 @@ import { AdvancedOptionsCard, ConfirmSummary, DraftRestoredNotice, LinesEmpty, P
 import { StockItemPicker } from '../components/stock-item-picker'
 import { useLineEntryKeys, useStockDraft } from '../components/use-stock-document'
 import { useStockItems } from '../components/use-stock-items'
+import { usePermissions } from '../components/permissions-provider'
+import { useDocumentPermissions } from '../components/use-document-permissions'
+import { baseProfileId } from '../lib/cache-scope'
 import { createErpNextClient } from '../lib/erpnext'
 import { isOpeningEntryError, localPostingNow, reconciliationDifference, reconciliationPayload, refreshStockBins, saveAndSubmit, stockErrorMessage, stockBackPath, type StockReconciliationPurpose } from '../lib/stock'
 import { writeStockCache } from '../lib/stock-cache'
@@ -31,6 +34,7 @@ const quantity = (value: number) => value.toLocaleString('es-MX', { maximumFract
 const signed = (value: number) => `${value > 0 ? '+' : ''}${quantity(value)}`
 
 export function StockReconciliationPage({ client, profileId }: { client: Client; profileId: string }) {
+  const { can } = usePermissions()
   const { t } = useTranslation()
   const navigate = useNavigate(); const queryClient = useQueryClient(); const [searchParams] = useSearchParams(); const fieldId = useId()
   const { cache, items, itemsByName, warehouses, isLoading } = useStockItems(profileId)
@@ -39,7 +43,10 @@ export function StockReconciliationPage({ client, profileId }: { client: Client;
   const itemParam = searchParams.get('item') ?? ''; const warehouseParam = searchParams.get('itemWarehouse') ?? searchParams.get('warehouse') ?? ''
   const initialDraft = useCallback((): CountDraft => ({ warehouseName: warehouseParam, purpose: 'Stock Reconciliation', lines: itemParam ? [{ itemCode: itemParam, counted: '', valuationRate: '' }] : [] }), [itemParam, warehouseParam])
   // A product opened from "Ajustar" joins a saved count of the same warehouse; a count of another warehouse is not mixed in.
-  const { draft, update, clear, restored, dismissRestored } = useStockDraft<CountDraft>(`mauricio:${profileId}:draft:stock-reconciliation`, initialDraft, (saved) => !warehouseParam || saved.warehouseName === warehouseParam)
+  const { draft, update, clear, restored, dismissRestored, pending: draftPending, blocked: draftBlocked } = useStockDraft<CountDraft>(`mauricio:${baseProfileId(profileId)}:draft:stock-reconciliation`, initialDraft, (saved) => !warehouseParam || saved.warehouseName === warehouseParam, {
+    ready: !isLoading,
+    canRestore: (saved) => (!saved.warehouseName || warehouses.some((warehouse) => warehouse.name === saved.warehouseName)) && saved.lines.every((line) => itemsByName.has(line.itemCode)),
+  })
   const { warehouseName, purpose, lines } = draft
 
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -47,6 +54,8 @@ export function StockReconciliationPage({ client, profileId }: { client: Client;
   const [showValuation, setShowValuation] = useState(false); const [allowZeroValuation, setAllowZeroValuation] = useState(false)
   const [expenseAccount, setExpenseAccount] = useState(''); const [costCenter, setCostCenter] = useState(''); const [remarks, setRemarks] = useState('')
   const [busy, setBusy] = useState(false); const [error, setError] = useState(''); const [openingRequired, setOpeningRequired] = useState(false); const [draftName, setDraftName] = useState('')
+  const documentPermissions = useDocumentPermissions(client, 'Stock Reconciliation', draftName || undefined, ['write', 'submit'])
+  const canSubmit = draftName ? documentPermissions.can('write') && documentPermissions.can('submit') : can('Stock Reconciliation', 'create') && can('Stock Reconciliation', 'submit')
   const tableRef = useRef<HTMLDivElement>(null); const pickerRef = useRef<HTMLInputElement>(null); const pendingFocus = useRef(itemParam)
 
   const warehouse = warehouses.find((candidate) => candidate.name === warehouseName)
@@ -77,7 +86,7 @@ export function StockReconciliationPage({ client, profileId }: { client: Client;
     if (!itemCode) return
     const input = tableRef.current?.querySelector<HTMLInputElement>(`[data-count-input="${CSS.escape(itemCode)}"]`)
     if (input) { input.focus(); pendingFocus.current = '' }
-  }, [lines])
+  }, [lines, draftPending, draftBlocked])
 
   function addItem(itemCode: string) {
     pendingFocus.current = itemCode
@@ -98,6 +107,7 @@ export function StockReconciliationPage({ client, profileId }: { client: Client;
   const backLabel = backPath.startsWith('/pendientes') ? t('pricesPage.backToPending') : t('stockPage.backToStock')
 
   async function submit() {
+    if (!canSubmit) { setError(t('settings.permissions.deniedDescription')); return }
     setError(''); setOpeningRequired(false)
     let payload: ReturnType<typeof reconciliationPayload>
     try {
@@ -133,8 +143,9 @@ export function StockReconciliationPage({ client, profileId }: { client: Client;
   }
 
   const header = <PageHeader title={t('stockPage.reconciliationTitle')} description={t('stockPage.reconciliationDescription')} action={<ButtonLink to={backPath} variant="secondary">{backLabel}</ButtonLink>} />
-  if (isLoading) return <section className="stock-document">{header}<div className="stock-document-loading" aria-busy="true" aria-label={t('stockPage.loadingCatalog')}><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-32 w-full" /></div></section>
+  if (isLoading || draftPending) return <section className="stock-document">{header}<div className="stock-document-loading" aria-busy="true" aria-label={t('stockPage.loadingCatalog')}><Skeleton className="h-10 w-full" /><Skeleton className="h-10 w-full" /><Skeleton className="h-32 w-full" /></div></section>
   if (!cache) return <section className="stock-document">{header}<Notice tone="info">{t('stockPage.downloadFirst')}</Notice></section>
+  if (draftBlocked) return <section className="stock-document">{header}<Notice tone="warning">{t('stockPage.savedDraftNotVerified')}</Notice></section>
 
   const columns: ResponsiveColumn[] = [
     { id: 'product', label: t('stockPage.product') },
@@ -221,7 +232,7 @@ export function StockReconciliationPage({ client, profileId }: { client: Client;
 
       {draftName && error && <Notice tone="warning">{t('stockPage.draftPending', { name: draftName })}</Notice>}
       {error && <Notice><p>{error}</p>{openingRequired && <Button type="button" variant="secondary" size="compact" className="mt-2" onClick={() => { update({ purpose: 'Opening Stock' }); setExpenseAccount(''); setAdvancedOpen(true); setOpeningRequired(false); setError('') }}>{t('stockPage.useOpeningStock')}</Button>}</Notice>}
-      <StockSubmitBar backPath={backPath} busy={busy} disabled={!warehouse || !counted.length} onSubmit={submit} label={draftName ? t('stockPage.retrySubmit', { name: draftName }) : t('stockPage.confirmReconciliation', { count: counted.length })} />
+      <StockSubmitBar backPath={backPath} busy={busy} disabled={!warehouse || !counted.length || !canSubmit} onSubmit={submit} label={draftName ? t('stockPage.retrySubmit', { name: draftName }) : t('stockPage.confirmReconciliation', { count: counted.length })} />
     </form>
   </section>
 }

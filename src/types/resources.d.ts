@@ -814,6 +814,7 @@ export default interface Resources {
         "loaded": "Carrito recuperado: {{name}}.",
         "nameLabel": "Nombre del carrito",
         "namePlaceholder": "Ej. Cliente o pedido",
+        "pendingNotVerified": "Hay una venta pendiente que no se pudo verificar. El registro local se conserva; revisa los permisos antes de continuar.",
         "rename": "Renombrar",
         "renameTitle": "Renombrar carrito",
         "replaceConfirm": "El carrito actual se reemplazará. ¿Continuar?",
@@ -823,7 +824,8 @@ export default interface Resources {
         "scope": "Guardados en este dispositivo",
         "storageError": "No se pudo guardar el carrito local en este dispositivo.",
         "title": "Carritos locales",
-        "updated": "Actualizado {{date}}"
+        "updated": "Actualizado {{date}}",
+        "verifyFailed": "No se pudieron verificar los productos o clientes de los carritos guardados. El trabajo permanece guardado; revisa la conexión o los permisos y vuelve a intentar."
       },
       "messages": {
         "addProductToSave": "Agrega al menos un producto antes de guardar.",
@@ -1557,6 +1559,20 @@ export default interface Resources {
         "selling": "Lista de venta",
         "title": "Pendientes"
       },
+      "permissions": {
+        "cacheFailed": "No se pudieron revalidar estas cachés: {{caches}}. Actualízalas antes de usarlas.",
+        "denied": "Acceso no permitido",
+        "deniedDescription": "Tu usuario no tiene permiso para acceder a esta sección.",
+        "description": "Actualiza los permisos del usuario conectado para controlar las funciones disponibles.",
+        "failed": "No se pudieron verificar los permisos",
+        "homeLimited": "Elige una de las secciones disponibles para tu usuario.",
+        "loading": "Verificando permisos…",
+        "refresh": "Actualizar permisos",
+        "retry": "Reintentar",
+        "title": "Permisos de ERPNext",
+        "unverified": "Actualiza los permisos para acceder a las funciones protegidas.",
+        "updated": "Verificados para {{user}} el {{date}}"
+      },
       "pos": {
         "autoFocus": "Enfocar búsqueda de productos",
         "autoFocusDescription": "Facilitar la captura rápida al abrir el POS.",
@@ -1778,6 +1794,7 @@ export default interface Resources {
       "removeProduct": "Quitar {{product}}",
       "reserved": "Reservado",
       "retrySubmit": "Reintentar envío de {{name}}",
+      "savedDraftNotVerified": "No se pudo verificar el almacén, los productos o el proveedor del borrador guardado. El trabajo sigue guardado; actualiza las cachés autorizadas o vuelve al almacén original.",
       "scanPlaceholder": "Nombre, código o código de barras",
       "search": "Buscar inventario",
       "searchAccount": "Buscar cuenta",

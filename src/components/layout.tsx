@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { IconButton } from './ui'
 import { WithTooltip } from './ui/tooltip'
@@ -8,6 +8,8 @@ import { LanguageSelector } from './language-selector'
 import { ConnectionStatus } from './connection-status'
 import { GlobalSearchNavigationAction } from './global-search-trigger'
 import type { createErpNextClient } from '../lib/erpnext'
+import { canVisitRoute, type PermissionSnapshot } from '../lib/permissions'
+import { usePermissions } from './permissions-provider'
 import { useTranslation } from 'react-i18next'
 import { Boxes, ChevronDown, ChevronLeft, ChevronRight, House, LayoutDashboard, LockKeyhole, LogOut, Menu, Moon, Settings, Sun, Warehouse, X, type LucideIcon } from 'lucide-react'
 
@@ -33,8 +35,11 @@ function routeMatches(pathname: string, to: string) {
   return pathname === to || pathname.startsWith(`${to}/`)
 }
 
-function visibleGroups() {
-  return navigationGroups.map((group) => ({ ...group, items: group.items.filter((item) => item.to !== '/pos/cotizaciones' || featureFlags.quotationsView) })).filter((group) => group.items.length)
+function visibleGroups(snapshot: PermissionSnapshot | null) {
+  return navigationGroups.map((group) => {
+    const items = group.items.filter((item) => (item.to !== '/pos/cotizaciones' || featureFlags.quotationsView) && (item.to === '/settings' || Boolean(snapshot && canVisitRoute(snapshot, item.to))))
+    return { ...group, items, landing: items.some((item) => item.to === group.landing) ? group.landing : items[0]?.to ?? group.landing }
+  }).filter((group) => group.items.length)
 }
 
 function navigationItemKey(label: string) {
@@ -52,10 +57,11 @@ export function NavLink({ to, children, className = '', ariaLabel }: { to: strin
 
 function NavigationGroups({ mobile = false, collapsed = false }: { mobile?: boolean; collapsed?: boolean }) {
   const { t } = useTranslation()
+  const { snapshot } = usePermissions()
   const translate = (key: string, options?: Record<string, unknown>) => String((t as unknown as (key: string, options?: Record<string, unknown>) => unknown)(key, options))
   const location = useLocation()
   const currentCatalogSearch = ['/items', '/prices'].includes(location.pathname) ? new URLSearchParams(location.search).get('search') : null
-  const groups = useMemo(visibleGroups, [])
+  const groups = visibleGroups(snapshot)
   const activeGroup = groups.find((group) => group.items.some((item) => routeMatches(location.pathname, item.to)))?.id ?? null
   const [openGroups, setOpenGroups] = useState<string[]>(() => activeGroup ? [activeGroup] : [])
 
@@ -98,8 +104,9 @@ export function MobileNavigation({ onLock, client }: { onLock: () => void; clien
   const { t } = useTranslation()
   const translate = (key: string) => String((t as unknown as (key: string) => unknown)(key))
   const location = useLocation()
+  const { snapshot } = usePermissions()
   const [open, setOpen] = useState(false)
-  const currentPageItem = visibleGroups().flatMap((group) => group.items).find((item) => routeMatches(location.pathname, item.to))
+  const currentPageItem = visibleGroups(snapshot).flatMap((group) => group.items).find((item) => routeMatches(location.pathname, item.to))
   const currentPage = currentPageItem ? translate(`navigation.${navigationItemKey(currentPageItem.label)}`) : translate('common.appName')
 
   useEffect(() => setOpen(false), [location.pathname])

@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Badge, Button, ButtonLink, Card, Field, Input, Notice, RefreshButton, Spinner } from '../components/ui'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
+import { usePermissions } from '../components/permissions-provider'
 import { createErpNextClient } from '../lib/erpnext'
 import { isPosProfileAvailableForUser, openingAvailability, openingPayload, paymentLines, validateOpeningRequest } from '../lib/pos'
 import type { PosOpeningEntry, PosPaymentLine, PosPaymentMethod, PosProfile } from '../lib/types'
@@ -31,6 +32,8 @@ function availabilityTone(status: ReturnType<typeof openingAvailability>) {
 
 export function PosShiftsPage({ client }: { client: PosClient }) {
   const { t } = useTranslation()
+  const { can } = usePermissions()
+  const canCreateOpening = can('POS Opening Entry', 'create') && can('POS Opening Entry', 'submit')
   const profileId = client.profileId
   const [selectedProfileName, setSelectedProfileName] = useState('')
   const [profileFilter, setProfileFilter] = useState<'all' | 'available' | 'open'>('all')
@@ -56,6 +59,7 @@ export function PosShiftsPage({ client }: { client: PosClient }) {
 
   async function submitOpening() {
     if (!selectedProfile || !currentUser.data) return
+    if (!canCreateOpening) { setError(t('settings.permissions.deniedDescription')); return }
     setBusy(true); setError(''); setMessage('')
     try {
       validateOpeningRequest({ profile: selectedProfile, user: currentUser.data, openings: openings.data ?? [], balances: openingBalances })
@@ -100,14 +104,14 @@ export function PosShiftsPage({ client }: { client: PosClient }) {
         {!openEntry && status === 'user-open' && <p className="text-sm text-slate-600">{t('shifts.userAlreadyOpen', { name: userEntry?.name || t('shifts.otherShift') })}</p>}
         {status === 'not-applicable' && <p className="text-sm text-slate-600">{t('shifts.notAssignedDescription')}</p>}
         {status === 'invalid' && <p className="text-sm text-slate-600">{t('shifts.invalidDescription')}</p>}
-        <div className="pos-shift-card-actions"><Button onClick={() => startOpening(profile)} disabled={!canOpen || busy}>{status === 'available' ? t('shifts.openShift') : t('shifts.unavailable')}</Button>{openEntry && openEntry.user === currentUser.data && <ButtonLink variant="secondary" to="/pos">{t('shifts.goToPos')}</ButtonLink>}</div>
+        <div className="pos-shift-card-actions"><Button onClick={() => startOpening(profile)} disabled={!canOpen || busy || !canCreateOpening}>{status === 'available' ? t('shifts.openShift') : t('shifts.unavailable')}</Button>{openEntry && openEntry.user === currentUser.data && <ButtonLink variant="secondary" to="/pos">{t('shifts.goToPos')}</ButtonLink>}</div>
       </Card>
         })}
       </section>
     </> : null}
     {selectedProfile && <Card aria-label={t('shifts.openingForm')} className="pos-shift-opening"><div className="pos-shift-opening-heading"><p className="pos-shifts-eyebrow">{t('shifts.newOpening')}</p><h2>{t('shifts.openProfile', { name: selectedProfile.name })}</h2><p>{t('shifts.openingDescription')}</p></div>
       {!paymentMethods.length ? <Notice tone="warning">{t('shifts.noPaymentMethods')}</Notice> : <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{paymentMethods.map((method: PosPaymentMethod) => <Field label={method.mode_of_payment} key={method.mode_of_payment}><Input aria-label={t('shifts.openingBalance', { method: method.mode_of_payment })} type="number" min="0" step="0.01" value={openingBalances.find((line) => line.modeOfPayment === method.mode_of_payment)?.amount ?? 0} onChange={(event) => updateBalance(method.mode_of_payment, event.target.value)} /></Field>)}</div>}
-      <div className="pos-shift-opening-actions"><Button onClick={() => void submitOpening()} disabled={busy || !paymentMethods.length}>{busy ? <><Spinner /> {t('shifts.opening')}</> : t('shifts.confirmOpening')}</Button><Button variant="secondary" onClick={() => { setSelectedProfileName(''); setError('') }} disabled={busy}>{t('common.cancel')}</Button></div>
+      <div className="pos-shift-opening-actions"><Button onClick={() => void submitOpening()} disabled={busy || !paymentMethods.length || !canCreateOpening}>{busy ? <><Spinner /> {t('shifts.opening')}</> : t('shifts.confirmOpening')}</Button><Button variant="secondary" onClick={() => { setSelectedProfileName(''); setError('') }} disabled={busy}>{t('common.cancel')}</Button></div>
     </Card>}
     <Card className="pos-shift-rule"><p className="pos-shifts-eyebrow">{t('shifts.erpnextRule')}</p><h2>{t('shifts.oneOpeningRule')}</h2><p>{t('shifts.ruleDescription')}</p></Card>
   </div>

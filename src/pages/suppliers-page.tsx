@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useListPage } from '../components/use-list-page'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MetadataDocEditor } from '../components/metadata-editor'
+import { usePermissions } from '../components/permissions-provider'
 import { Button, Notice, PageHeader, RefreshButton, SearchButton, SearchInput, Spinner } from '../components/ui'
 import { EmptyState, LoadingState } from '../components/ui/states'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
@@ -14,6 +15,7 @@ import { queryKeys } from '../lib/query-keys'
 type Client = ReturnType<typeof createErpNextClient>
 
 export function SuppliersPage({ client, profileId }: { client: Client; profileId: string }) {
+  const { can } = usePermissions()
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: queryKeys.catalog.supplier(profileId), queryFn: () => readSupplierCatalog(profileId), staleTime: Infinity })
   const [searchInput, setSearchInput] = useState('')
@@ -29,7 +31,7 @@ export function SuppliersPage({ client, profileId }: { client: Client; profileId
     <PageHeader
       title="Proveedores"
       description="Consulta proveedores y crea nuevos registros en ERPNext."
-      action={<div className="flex flex-wrap gap-2"><Button type="button" onClick={() => setCreating((current) => !current)}>{creating ? 'Cerrar formulario' : 'Nuevo proveedor'}</Button><RefreshButton label="Refrescar proveedores" onClick={() => refresh.mutate()} loading={refresh.isPending} /></div>}
+      action={<div className="flex flex-wrap gap-2">{can('Supplier', 'create') && <Button type="button" onClick={() => setCreating((current) => !current)}>{creating ? 'Cerrar formulario' : 'Nuevo proveedor'}</Button>}<RefreshButton label="Refrescar proveedores" onClick={() => refresh.mutate()} loading={refresh.isPending} /></div>}
       toolbar={<form onSubmit={(event) => { event.preventDefault(); setSearch(searchInput.trim()) }}><SearchInput value={searchInput} onChange={(event) => setSearchInput(event.target.value)} onClear={() => { setSearchInput(''); setSearch('') }} clearable={Boolean(search)} placeholder="Buscar proveedor, grupo, tipo o país..." aria-label="Buscar proveedores" /><SearchButton label="Buscar proveedores" /></form>}
       status={<><span>{query.data ? `${query.data.suppliers.length} proveedores en caché` : 'Proveedores sin descargar'}</span>{syncMessage && <span className="font-medium text-blue-700">{syncMessage}</span>}</>}
     />

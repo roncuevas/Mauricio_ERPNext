@@ -14,6 +14,8 @@ import { PosMissingPriceDialog } from '../components/pos-missing-price-dialog'
 import { PosPriceSheet } from '../components/pos-price-sheet'
 import { PosReturnSheet } from '../components/pos-return-sheet'
 import { useConfirmDialog } from '../components/confirm-dialog'
+import { usePermissions } from '../components/permissions-provider'
+import { useDocumentPermissions } from '../components/use-document-permissions'
 import { VirtualizedCollection } from '../components/virtualized-collection'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
@@ -25,8 +27,9 @@ import type { createErpNextClient } from '../lib/erpnext'
 import { queryKeys } from '../lib/query-keys'
 import { defaultPrice, defaultUom, findItemsByBarcode, isAvailableForSale, priceForUom, sellablePrice, variantPriceRange } from '../lib/pos-catalog'
 import { readPosPreferences, writePosPreferences } from '../lib/pos-preferences'
+import { baseProfileId } from '../lib/cache-scope'
 import { featureFlags } from '../lib/feature-flags'
-import { localCartsScope, readLocalPosCarts, writeLocalPosCarts } from '../lib/pos-local-carts'
+import { loadPosCustomers, localCartsScope, readLocalPosCarts, verifyLocalPosCarts, writeLocalPosCarts } from '../lib/pos-local-carts'
 import { readStockCache } from '../lib/stock-cache'
 import { relativeAge } from '../lib/relative-time'
 import { shortcutLabel } from '../lib/shortcuts'
@@ -40,10 +43,10 @@ type PreparedClosing = { opening: { name: string; status?: string; company?: str
 type PosClosingPanelProps = ComponentProps<typeof BasePosClosingPanel>
 function currentDateTime() { const date = new Date(); return { date: date.toISOString().slice(0, 10), time: date.toTimeString().slice(0, 8), at: date.toISOString() } }
 
-function storageKey(profileId: string) { return `mauricio-erpnext:pos-shift:${profileId}` }
-function pendingPriceKey(profileId: string) { return `mauricio-erpnext:pos-price-return:${profileId}` }
-function pendingSaleKey(profileId: string) { return `mauricio-erpnext:pos-pending-sale:${profileId}` }
-function pendingReturnKey(profileId: string, invoiceName: string) { return `mauricio-erpnext:pos-pending-return:${profileId}:${invoiceName}` }
+function storageKey(profileId: string) { return `mauricio-erpnext:pos-shift:${baseProfileId(profileId)}` }
+function pendingPriceKey(profileId: string) { return `mauricio-erpnext:pos-price-return:${baseProfileId(profileId)}` }
+function pendingSaleKey(profileId: string) { return `mauricio-erpnext:pos-pending-sale:${baseProfileId(profileId)}` }
+function pendingReturnKey(profileId: string, invoiceName: string) { return `mauricio-erpnext:pos-pending-return:${baseProfileId(profileId)}:${invoiceName}` }
 function readPendingSale(profileId: string): PendingSale | null {
   try {
     const value = JSON.parse(localStorage.getItem(pendingSaleKey(profileId)) || 'null') as Partial<PendingSale> | null
@@ -124,6 +127,7 @@ function ProductPicker({ items, prices, priceList, currency, lines, variantsByTe
   return <section className="pos-products card"><div className="pos-section-heading"><div className="pos-products-heading"><h2>{t('common.products')}</h2><span>{t('pos.products.availableCached', { available: filtered.length, cached: items.length })}</span>{stockAge && <span>{t('pos.products.stockAge', { age: stockAge })}</span>}</div></div><div className="pos-catalog-toolbar"><form className="pos-search" onSubmit={submitSearch}><SearchInput data-pos-product-search value={input} onChange={(event) => setInput(event.target.value)} onClear={() => { setInput(''); setSearch('') }} clearable={Boolean(search)} placeholder={t('pos.products.searchPlaceholder')} aria-label={t('pos.products.searchLabel')} autoFocus={autoFocus} /><SearchButton label={t('pos.products.searchLabel')} /></form><div className="pos-catalog-controls"><div className="pos-catalog-filter"><span>{t('posExtra.filter')}</span><Select value={filter} onValueChange={(value) => setFilter(value as typeof filter)}><SelectTrigger className="pos-catalog-filter-trigger" aria-label={`${t('posExtra.filter')}: ${filterLabel}`} title={`${t('posExtra.filter')}: ${filterLabel}`}><ListFilter aria-hidden="true" /><span className="pos-icon-action-label">{t('posExtra.filter')}</span><span className="pos-filter-value"><SelectValue /></span>{filter !== 'all' && <span className="pos-filter-dot" aria-hidden="true" />}</SelectTrigger><SelectContent><SelectItem value="all">{t('posExtra.allProducts')}</SelectItem><SelectItem value="available">{t('posExtra.availableProducts')}</SelectItem><SelectItem value="variants">{t('posExtra.variantProducts')}</SelectItem></SelectContent></Select></div><div className="pos-display-controls"><IconButton className="pos-view-button" variant="secondary" label={t(view === 'grid' ? 'posExtra.list' : 'posExtra.grid')} onClick={() => setView((current) => current === 'grid' ? 'list' : 'grid')} icon={view === 'grid' ? <List aria-hidden="true" /> : <LayoutGrid aria-hidden="true" />} /><Button className="pos-view-button" size="icon" variant={showImages ? 'primary' : 'secondary'} aria-label={t(showImages ? 'posExtra.hideImages' : 'posExtra.showImages')} title={t(showImages ? 'posExtra.hideImages' : 'posExtra.showImages')} aria-pressed={showImages} onClick={onToggleImages}>{showImages ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}</Button></div></div></div><VirtualizedCollection virtualize={false} className={`pos-product-grid${view === 'list' ? ' is-list' : ''}${showImages ? ' has-images' : ''}`} items={visible} getKey={(item) => item.name} estimateSize={128} renderItem={(item) => { const variants = variantsByTemplate.get(item.name) ?? []; const isTemplate = Boolean(item.has_variants) || variants.length > 0; const itemUom = defaultUom(item); const quantity = lines.find((line) => line.itemCode === item.name && line.uom === itemUom.uom)?.qty ?? 0; const inCart = isTemplate ? variants.some((variant) => lines.some((line) => line.itemCode === variant.name && line.qty > 0)) : quantity > 0; const priceHref = !showPriceLinks ? undefined : isTemplate ? `/prices?search=${encodeURIComponent(item.name)}` : `/prices/manage/${encodeURIComponent(item.name)}?returnTo=/pos`; return <PosProductCard item={item} price={isTemplate ? null : sellablePrice(defaultPrice(item, prices, priceList))} priceLabel={isTemplate ? variantPriceRange(variants, prices, priceList, currency) : undefined} priceHref={priceHref} currency={currency} quantity={quantity} inCart={inCart} isTemplate={isTemplate} variantCount={variants.length} uomCount={item.uoms?.length ?? 0} onAdd={() => onAdd(item)} onDecrease={() => onDecrease(item)} onOpenTemplate={() => onOpenTemplate(item)} client={client} profileId={profileId} showImage={showImages} /> }}>{!filtered.length && <p className="muted p-4">{t('pos.products.noMatches')}</p>}</VirtualizedCollection>{filtered.length > visible.length && <Button type="button" variant="secondary" fullWidth onClick={() => setLimit((current) => current + 60)}>{t('posExtra.loadMore')}</Button>}</section>
 }
 export function PosPage({ client, profileId }: { client: Client; profileId: string }) {
+  const { can } = usePermissions()
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -154,6 +158,9 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
   const [localCarts, setLocalCarts] = useState<LocalPosCart[]>([])
   const [activeLocalCartId, setActiveLocalCartId] = useState<string | null>(null)
   const [localCartsHydrated, setLocalCartsHydrated] = useState(false)
+  const [localCartsError, setLocalCartsError] = useState(false)
+  const [localCartsRetry, setLocalCartsRetry] = useState(0)
+  const hydratedCartsScope = useRef('')
   const [activeDraftName, setActiveDraftName] = useState<string | null>(null)
   const [mobileView, setMobileView] = useState<'products' | 'cart'>('products')
   const [showScrollTop, setShowScrollTop] = useState(false)
@@ -208,7 +215,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
     }))
     return rows.filter((payment) => payment.mode_of_payment)
   } })
-  const customers = useQuery({ queryKey: queryKeys.pos.customers(profileId), queryFn: async () => (await client.listDocuments<{ name: string; customer_name?: string }>('Customer', { fields: ['name', 'customer_name'], filters: [['disabled', '=', 0]], pageLength: 500, orderBy: 'customer_name asc' })).data })
+  const customers = useQuery({ queryKey: queryKeys.pos.customers(profileId), queryFn: () => loadPosCustomers(client) })
   const catalog = useQuery(catalogQueryOptions.item(profileId))
   const prices = useQuery(catalogQueryOptions.price(profileId))
   const variantCatalog = useQuery(catalogQueryOptions.variant(profileId))
@@ -259,24 +266,37 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
     return map
   }, [catalog.data?.items, variantCatalog.data?.items])
   const invoiceMode: 'Sales Invoice' | 'POS Invoice' = posSettings.data?.invoice_type === 'POS Invoice' ? 'POS Invoice' : 'Sales Invoice'
+  const draftPermissions = useDocumentPermissions(client, invoiceMode, activeDraftName ?? undefined, ['write', 'submit'])
+  const pendingSalePermissions = useDocumentPermissions(client, pendingSale?.doctype ?? invoiceMode, pendingSale?.name, ['read'])
+  const canOpenShift = can('POS Opening Entry', 'create') && can('POS Opening Entry', 'submit')
+  const canCloseShift = can('POS Closing Entry', 'create') && can('POS Closing Entry', 'submit')
+  const canSaveInvoice = activeDraftName ? draftPermissions.can('write') : can(invoiceMode, 'create')
+  const canCharge = canSaveInvoice && can(invoiceMode, 'write') && can(invoiceMode, 'submit') && (!activeDraftName || draftPermissions.can('submit'))
   const history = useQuery({ queryKey: queryKeys.pos.history(profileId, shift?.name, invoiceMode), enabled: Boolean(shift && showHistory && !posSettings.isPending), queryFn: async () => (await client.listDocuments<PosSaleSummary>(invoiceMode, { fields: ['name', 'customer', 'posting_date', 'grand_total', 'status'], filters: [['pos_opening_entry', '=', shift?.name], ['docstatus', '=', 1], ['is_return', '=', 0]], pageLength: 100, orderBy: 'creation desc' })).data.map((invoice) => ({ ...invoice, doctype: invoiceMode })) })
   const drafts = useQuery({ queryKey: queryKeys.pos.drafts(profileId, selectedProfile?.name, invoiceMode), enabled: Boolean(shift && selectedProfile && showDrafts && !posSettings.isPending), queryFn: async () => (await client.listDocuments<PosDraftSummary>(invoiceMode, { fields: ['name', 'customer', 'grand_total', 'modified', 'posting_date', 'docstatus'], filters: [['docstatus', '=', 0], ['is_pos', '=', 1], ['pos_profile', '=', selectedProfile!.name]], pageLength: 100, orderBy: 'modified desc' })).data })
 
   useEffect(() => { if (profiles.data?.length && (!profileName || !profiles.data.some((profile) => profile.name === profileName))) setProfileName(profiles.data.find((profile) => profile.name === posPreferences.profileName)?.name ?? profiles.data[0].name) }, [profileName, profiles.data, posPreferences.profileName])
   useEffect(() => {
     if (!selectedProfile?.name) return
+    const scope = `${profileId}|${selectedProfile.name}`
+    if (hydratedCartsScope.current === scope || catalog.isPending || variantCatalog.isPending || customers.isPending) return
     let active = true
     setLocalCartsHydrated(false)
-    readLocalPosCarts(profileId, selectedProfile.name).then((cache) => {
+    setLocalCartsError(false)
+    setLocalCarts([])
+    setLines([])
+    setActiveLocalCartId(null)
+    readLocalPosCarts(profileId, selectedProfile.name).then((cache) => verifyLocalPosCarts(cache, posItems, customers.data ?? [])).then((cache) => {
       if (!active) return
+      hydratedCartsScope.current = scope
       setLocalCarts(cache.carts)
       setActiveLocalCartId(cache.activeCartId)
       setLines(cache.activeCartId ? cache.carts.find((cart) => cart.id === cache.activeCartId)?.lines ?? cache.current.lines : cache.current.lines)
       setCustomer(cache.activeCartId ? cache.carts.find((cart) => cart.id === cache.activeCartId)?.customer ?? cache.current.customer : cache.current.customer)
       setLocalCartsHydrated(true)
-    }).catch(() => { if (active) { setLocalCarts([]); setActiveLocalCartId(null); setLocalCartsHydrated(true); setMessage(t('pos.localCarts.storageError')) } })
+    }).catch(() => { if (active) { setLocalCartsError(true); setLocalCartsHydrated(false) } })
     return () => { active = false }
-  }, [profileId, selectedProfile?.name, t])
+  }, [catalog.isPending, customers.data, customers.isPending, localCartsRetry, posItems, profileId, selectedProfile?.name, variantCatalog.isPending])
   useEffect(() => {
     if (!localCartsHydrated || !selectedProfile?.name) return
     const timer = window.setTimeout(() => {
@@ -292,7 +312,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
   const fallbackCustomer = posPreferences.defaultCustomer || selectedProfile?.customer || ''
   useEffect(() => {
     if (customer || !fallbackCustomer || pendingSale) return
-    if (customers.data && !customers.data.some((entry) => entry.name === fallbackCustomer)) return
+    if (!customers.data || !customers.data.some((entry) => entry.name === fallbackCustomer)) return
     setCustomer(fallbackCustomer)
   }, [customer, customers.data, fallbackCustomer, pendingSale])
   useEffect(() => { if (customer) setSaleNotice('') }, [customer])
@@ -344,26 +364,28 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
       const saved = sessionStorage.getItem(pendingPriceKey(profileId))
       if (!saved) return
       setPendingPriceResume(JSON.parse(saved) as PendingPriceResume)
-      sessionStorage.removeItem(pendingPriceKey(profileId))
     } catch {
-      sessionStorage.removeItem(pendingPriceKey(profileId))
+      setLocalCartsError(true)
     }
   }, [profileId])
 
   useEffect(() => {
     // Wait for the local cart to hydrate; otherwise hydration replaces the cart that already holds the new line.
     if (!pendingPriceResume || !prices.data || !localCartsHydrated) return
-    const rate = priceForUom(pendingPriceResume.item, pendingPriceResume.uom.uom, prices.data.prices, selectedProfile?.selling_price_list)
+    const verifiedItem = posItems.find((item) => item.name === pendingPriceResume.item?.name)
+    if (!verifiedItem) return
+    const rate = priceForUom(verifiedItem, pendingPriceResume.uom.uom, prices.data.prices, selectedProfile?.selling_price_list)
     if (rate > 0) {
-      addConfiguredItem(pendingPriceResume.item, pendingPriceResume.uom, rate)
-      setMessage(t('pos.messages.itemAddedWithPrice', { item: pendingPriceResume.item.item_name || pendingPriceResume.item.name }))
+      addConfiguredItem(verifiedItem, pendingPriceResume.uom, rate)
+      setMessage(t('pos.messages.itemAddedWithPrice', { item: verifiedItem.item_name || verifiedItem.name }))
     } else {
       setMessage(t('pos.messages.savedPriceMismatch'))
     }
+    sessionStorage.removeItem(pendingPriceKey(profileId))
     setPendingPriceResume(null)
   // The callback is declared below to keep the POS handlers grouped together.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [localCartsHydrated, pendingPriceResume, prices.data, selectedProfile?.selling_price_list])
+  }, [localCartsHydrated, pendingPriceResume, posItems, prices.data, profileId, selectedProfile?.selling_price_list])
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -473,6 +495,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
       setActiveShift(next)
       return setMessage(t('pos.messages.shiftDetected', { name: existing.name }))
     }
+    if (!canOpenShift) return setMessage(t('settings.permissions.deniedDescription'))
     setBusy(true); setMessage('')
     try { const user = await client.getCurrentUser(); const current = currentDateTime(); const balances = openingBalances.length ? openingBalances : paymentLines(paymentMethods); const created = await client.createDocument<{ name: string }>('POS Opening Entry', openingPayload({ profile: selectedProfile, user, openingAt: current.at, balances })); await client.submitDocument('POS Opening Entry', created.name); setActiveShift({ name: created.name, profileName: selectedProfile.name, user }); setPayments(paymentLines(paymentMethods, 0)); setMessage(t('pos.messages.shiftOpened', { name: created.name })) } catch (error) { await openEntries.refetch(); setMessage(error instanceof Error ? error.message : t('pos.messages.openShiftError')) } finally { setBusy(false) }
   }
@@ -500,6 +523,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
 
   async function closeShift() {
     if (!selectedProfile || !shift || !preparedClosing || busy || pendingSale) return
+    if (!canCloseShift && !closingDocument) return setClosingError(t('settings.permissions.deniedDescription'))
     setBusy(true); setClosingError(''); setMessage('')
     let createdName = closingDocument?.name
     try {
@@ -526,6 +550,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
   }
 
   const beginPayment = useCallback(() => {
+    if (!canCharge) { setMessage(t('settings.permissions.deniedDescription')); return }
     if (pendingSale) return
     if (!lines.length) return
     if (!customer) return requireCustomer()
@@ -539,20 +564,20 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
       input?.focus({ preventScroll: true })
       input?.scrollIntoView({ block: 'center', behavior: 'smooth' })
     })
-  }, [customer, lines.length, paymentMethods, payments, pendingSale, requireCustomer, selectedProfile?.set_grand_total_to_default_mop, totals.total])
+  }, [canCharge, customer, lines.length, paymentMethods, payments, pendingSale, requireCustomer, selectedProfile?.set_grand_total_to_default_mop, t, totals.total])
   beginPaymentRef.current = beginPayment
 
   async function finishPendingSale(sale: PendingSale, summary?: CompletedSale) {
     const sameProfile = profileName === sale.profileName
     try {
       const cache = await readLocalPosCarts(profileId, sale.profileName)
-      const keptCustomer = posPreferences.rememberCustomer ? (sameProfile ? customer : cache.current.customer) : ''
+      const keptCustomer = posPreferences.rememberCustomer ? (sameProfile && localCartsHydrated ? customer : cache.current.customer) : ''
       const current = sameProfile ? { lines: [], customer: keptCustomer } : cache.current
       const carts = cache.carts.map((cart) => cart.id === sale.localCartId ? { ...cart, lines: [], customer: posPreferences.rememberCustomer ? cart.customer : '', updatedAt: new Date().toISOString() } : cart)
       const activeCartId = cache.activeCartId === sale.localCartId ? null : cache.activeCartId
       await writeLocalPosCarts({ ...cache, activeCartId, current, carts })
-      if (sameProfile) {
-        setLocalCarts(carts)
+      if (sameProfile && localCartsHydrated) {
+        setLocalCarts((currentCarts) => currentCarts.map((cart) => cart.id === sale.localCartId ? { ...cart, lines: [], customer: posPreferences.rememberCustomer ? cart.customer : '', updatedAt: new Date().toISOString() } : cart))
         setActiveLocalCartId(activeCartId)
         setLines([])
         setPayments(paymentLines(paymentMethods))
@@ -621,10 +646,12 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
   async function submitSale() {
     if (busy) return
     if (pendingSale) {
+      if (!pendingSalePermissions.can('read')) return setMessage(t('settings.permissions.deniedDescription'))
       setBusy(true); setMessage('')
       try { await resolvePendingSale(pendingSale) } catch { setMessage(t('pos.messages.pendingSaleUnknown', { name: pendingSale.name })) } finally { setBusy(false) }
       return
     }
+    if (!canCharge) return setMessage(t('settings.permissions.deniedDescription'))
     if (!selectedProfile || !shift) return setMessage(t('pos.messages.openShiftToCharge'))
     if (!customer) return requireCustomer()
     setBusy(true); setMessage('')
@@ -661,6 +688,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
 
   async function saveDraft() {
     if (pendingSale) return
+    if (!canSaveInvoice) return setMessage(t('settings.permissions.deniedDescription'))
     if (!selectedProfile || !shift) return setMessage(t('pos.messages.openShiftToSave'))
     if (!customer) return setMessage(t('pos.messages.selectCustomerToSave'))
     if (!lines.length) return setMessage(t('pos.messages.addProductToSave'))
@@ -677,8 +705,9 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
 
   async function deleteDraft(draft: PosDraftSummary) {
     if (pendingSale) return
+    if (!can(invoiceMode, 'delete')) return setMessage(t('settings.permissions.deniedDescription'))
     setBusy(true); setMessage('')
-    try { await client.deleteDocument(invoiceMode, draft.name); setMessage(t('pos.messages.draftDiscarded', { name: draft.name })); await drafts.refetch() } catch (error) { setMessage(error instanceof Error ? error.message : t('pos.messages.discardDraftError')) } finally { setBusy(false) }
+    try { if (!(await client.hasPermission(invoiceMode, 'delete', draft.name))) throw new Error(t('settings.permissions.deniedDescription')); await client.deleteDocument(invoiceMode, draft.name); setMessage(t('pos.messages.draftDiscarded', { name: draft.name })); await drafts.refetch() } catch (error) { setMessage(error instanceof Error ? error.message : t('pos.messages.discardDraftError')) } finally { setBusy(false) }
   }
 
   async function returnSale(name: string) {
@@ -704,6 +733,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
 
   async function submitReturn() {
     if (!returnInvoice || busy) return
+    if (!can(returnInvoice.doctype || invoiceMode, 'create') || !can(returnInvoice.doctype || invoiceMode, 'submit')) return setReturnError(t('settings.permissions.deniedDescription'))
     let name = returnDraftName
     setBusy(true)
     setReturnError('')
@@ -755,6 +785,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
 
   async function printSale(name: string) {
     try {
+      if (!(await client.hasPermission(invoiceMode, 'print', name))) throw new Error(t('settings.permissions.deniedDescription'))
       const invoice = await client.getDocument<{ name: string; customer: string; posting_date?: string; currency?: string; net_total?: number; total_taxes_and_charges?: number; grand_total?: number; items: Array<{ item_name?: string; item_code: string; qty: number; uom?: string; rate: number; amount?: number }> }>(invoiceMode, name)
       const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!)
       const currencyCode = escape(invoice.currency || currency)
@@ -778,6 +809,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
   }, [client, customer, invoiceMode, selectedProfile])
 
   async function emailReceipt(name: string, recipient: string) {
+    if (!(await client.hasPermission(invoiceMode, 'email', name))) throw new Error(t('settings.permissions.deniedDescription'))
     await client.callMethod('frappe.core.doctype.communication.email.make', { recipients: recipient, subject: `${invoiceMode} ${name}`, content: t('pos.complete.emailBody', { name }), doctype: invoiceMode, name, send_email: 1, attach_document_print: 1 })
   }
   async function customerEmail() {
@@ -795,6 +827,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
 
   async function createCustomer(name: string, mobile: string) {
     if (busy || !shift || pendingSale) return
+    if (!can('Customer', 'create')) return setCustomerCreateError(t('settings.permissions.deniedDescription'))
     setBusy(true)
     setCustomerCreateError('')
     try {
@@ -818,7 +851,7 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
     setActiveDraftName(null)
   }
   const selectedCustomer = customers.data?.find((item) => item.name === customer)
-  const customerPicker = (className: string) => <PosCustomerPicker className={className} enabled={Boolean(shift) && !pendingSale} value={selectedCustomer?.customer_name || customer} customers={customers.data ?? []} onSelect={setCustomer} prompt={saleNotice || undefined} onCreate={() => { setCustomerCreateError(''); setShowCustomerCreate(true) }} />
+  const customerPicker = (className: string) => <PosCustomerPicker className={className} enabled={Boolean(shift) && !pendingSale && localCartsHydrated} value={selectedCustomer?.customer_name || customer} customers={customers.data ?? []} onSelect={setCustomer} prompt={saleNotice || undefined} onCreate={can('Customer', 'create') ? () => { setCustomerCreateError(''); setShowCustomerCreate(true) } : undefined} />
   const priceLine = priceLineIndex === null ? null : lines[priceLineIndex] ?? null
   function applyManualRate(rate: number) {
     if (priceLineIndex === null || !Number.isFinite(rate) || rate <= 0) return
@@ -830,5 +863,5 @@ export function PosPage({ client, profileId }: { client: Client; profileId: stri
     return <BasePosClosingPanel {...props} open={showClosing} paymentMethods={closingPaymentMethods} summary={preparedSummary} busy={busy || closingLoading} error={closingError || (closingLoading ? t('pos.messages.closingLoading') : undefined)} onSubmit={props.onClose ?? closeShift} onOpenChange={setShowClosing} />
   }
 
-  return <><section className="pos-workspace"><PageHeader title={t("posPage.title")} action={<div className="pos-page-header-actions"><div className="pos-page-context"><span>{shift ? t("posPage.shiftStatus", { name: shift.name }) : t("posPage.noShift")}</span>{selectedProfile && <small>{selectedProfile.company} · {selectedProfile.warehouse}</small>}</div><div className="pos-toolbar-actions">{!shift ? <Button onClick={openShift} disabled={busy || Boolean(pendingSale) || !selectedProfile || !paymentMethods.length || methods.isPending || openEntries.isPending}>{busy ? <><Spinner /> {t("posPage.opening")}</> : methods.isPending ? <><Spinner /> {t("posPage.loadingPayments")}</> : t("posPage.openShift")}</Button> : <IconButton variant="danger" label={t("posPage.prepareClose")} onClick={prepareClose} disabled={busy || Boolean(pendingSale)} loading={busy} icon={<ClipboardCheck aria-hidden="true" />} />}<DropdownMenu><DropdownMenuTrigger asChild><IconButton variant="secondary" label={t("pos.mobile.moreActions")} disabled={busy} icon={<Ellipsis aria-hidden="true" />} /></DropdownMenuTrigger><DropdownMenuContent align="end"><PosAuxiliaryActions showHistory={showHistory} onToggleHistory={() => setShowHistory((current) => !current)} onOpenDrafts={() => { if (!pendingSale) setShowDrafts(true) }} onOpenLocalCarts={() => { if (!pendingSale) setShowLocalCarts(true) }} onOpenQuotations={featureFlags.quotationsView ? () => navigate('/pos/cotizaciones?profile=' + encodeURIComponent(selectedProfile?.name ?? '')) : undefined} historyDisabled={!shift} draftsDisabled={!shift || Boolean(pendingSale)} localCartsDisabled={Boolean(pendingSale)} /></DropdownMenuContent></DropdownMenu></div></div>} /><div className="pos-toolbar card"><div className="pos-toolbar-main"><Field label={t("posPage.profileLabel")}><Select value={selectedProfile?.name ?? undefined} onValueChange={(value) => { setProfileName(value); setCustomer(posPreferences.defaultCustomer) }} disabled={Boolean(shift) || Boolean(pendingSale)}><SelectTrigger aria-label={t("posPage.profileLabel")} className="pos-shift-selector"><SelectValue placeholder={t("posPage.selectProfile")} /></SelectTrigger><SelectContent align="start">{(profiles.data ?? []).map((item) => <SelectItem value={item.name} key={item.name}>{item.name}</SelectItem>)}</SelectContent></Select></Field>{customerPicker('pos-toolbar-customer')}</div></div>{message && <div className="pos-status-message" role="status" aria-live="polite"><span>{message}</span><button type="button" onClick={() => setMessage('')} aria-label={t('common.close')}><X aria-hidden="true" /></button></div>}{!profiles.isPending && !profiles.data?.length && <Notice>{t("posPage.noProfiles")}</Notice>}{methods.isError && <Notice>{methods.error instanceof Error ? methods.error.message : t("posPage.paymentMethodsError")}</Notice>}{!methods.isPending && !methods.data?.length && <Notice tone="warning">{t("posPage.paymentMethodsInvalid")}</Notice>}{(!methods.isPending && !paymentMethods.length) && <Notice tone="warning">{t("posPage.paymentMethodsMissing")}</Notice>}{posSettings.isError && <Notice tone="warning">{t("posPage.settingsFallback")}</Notice>}{!catalog.data && <Notice tone="warning">{t("posPage.catalogMissing")}</Notice>}{shift && <PosMobileTabs value={mobileView} count={cartCount} fixed={showMobileTabs} showHistory={showHistory} onChange={setMobileView} onToggleHistory={() => setShowHistory((current) => !current)} onOpenDrafts={() => { if (!pendingSale) setShowDrafts(true) }} onOpenQuotations={featureFlags.quotationsView ? () => navigate('/pos/cotizaciones?profile=' + encodeURIComponent(selectedProfile?.name ?? '')) : undefined} onOpenLocalCarts={() => { if (!pendingSale) setShowLocalCarts(true) }} draftsDisabled={!shift || Boolean(pendingSale)} localCartsDisabled={Boolean(pendingSale)} />}{showScrollTop && <button type="button" className="pos-scroll-top is-visible" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} aria-label={t("posPage.scrollTop")}>↑</button>}{cartFeedback && <div className="pos-cart-feedback" role="status" aria-live="polite">{cartFeedback.text}</div>}{pendingSale && <Notice tone="warning"><div className="pos-pending-sale" role="status"><div><strong>{pendingSale.status === 'draft' ? t('pos.messages.pendingSaleDraft', { name: pendingSale.name }) : pendingSale.status === 'submitted' ? t('pos.messages.pendingSaleSubmitted', { name: pendingSale.name }) : t('pos.messages.pendingSaleUnknown', { name: pendingSale.name })}</strong><span>{t('pos.sales.linesTotal', { count: lines.length, total: money(totals.total, currency) })}</span></div><Button variant="secondary" size="compact" onClick={submitSale} disabled={busy}>{busy ? <><Spinner /> {t('posPage.confirming')}</> : t('pos.messages.verifyPendingSale')}</Button></div></Notice>}{shift && <div className="pos-layout" inert={Boolean(pendingSale)}><div className={`pos-mobile-products ${mobileView === 'products' ? 'is-visible' : ''}`}><ProductPicker items={posItems} autoAdd={profileFlag('auto_add_item_to_cart')} hideUnavailable={profileFlag('hide_unavailable_items')} showPriceLinks={canEditRate} stockUpdatedAt={stock.data?.updatedAt} prices={prices.data?.prices ?? []} priceList={selectedProfile?.selling_price_list} currency={currency} lines={lines} variantsByTemplate={variantsByTemplate} autoFocus={posPreferences.autoFocusProductSearch} client={client} profileId={profileId} showImages={posPreferences.showProductImages} onToggleImages={() => { const next = { ...posPreferences, showProductImages: !posPreferences.showProductImages }; setPosPreferences(next); writePosPreferences(profileId, next) }} onAdd={addItem} onDecrease={decreaseItem} onOpenTemplate={openTemplate} /></div><div className={`pos-mobile-cart ${mobileView === 'cart' ? 'is-visible' : ''}`}><div className="pos-sale-column"><Cart lines={lines} taxRows={taxRows} currency={currency} canEditRate={canEditRate} canDiscount={canDiscount} compactTotals={showPayment} onEditPrice={(index) => { if (!pendingSale) { setPriceLineIndex(index); setShowPriceSheet(true) } }} onChange={(index, patch) => { if (!pendingSale) setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, ...patch } : line)) }} onRemove={(index) => { if (!pendingSale) setLines((current) => current.filter((_, lineIndex) => lineIndex !== index)) }} />{customerPicker('pos-sale-customer')}{showPayment && <Payments methods={paymentMethods} payments={payments} total={totals.total} currency={currency} cashMethods={cashMethods} notice={paymentError || undefined} onChange={updatePayment} />}<div className="pos-sale-actions">{showPayment ? <Button fullWidth onClick={submitSale} disabled={busy || Boolean(pendingSale) || !lines.length || Boolean(paymentError)}>{busy ? <><Spinner /> {t("posPage.confirming")}</> : <>{t("posPage.confirmCharge", { total: money(totals.total, currency) })}<kbd className="pos-kbd">{shortcutLabel('Enter')}</kbd></>}</Button> : <Button fullWidth onClick={beginPayment} disabled={busy || Boolean(pendingSale) || !lines.length}>{t("posPage.charge", { total: money(totals.total, currency) })}<kbd className="pos-kbd">F9</kbd></Button>}<Button fullWidth variant="secondary" onClick={saveDraft} disabled={busy || Boolean(pendingSale) || !lines.length}>{activeDraftName ? t("posPage.saveChanges") : t("posPage.saveCart")}</Button><Button fullWidth variant="secondary" onClick={cancelSale} disabled={Boolean(pendingSale) || !lines.length}>{t("posPage.cancelSale")}</Button></div></div></div></div>}{variantTemplate && <PosVariantSheet template={variantTemplate} variants={variantOptions} hideUnavailable={profileFlag('hide_unavailable_items')} prices={prices.data?.prices ?? []} priceList={selectedProfile?.selling_price_list} currency={currency} cartLines={lines} open={Boolean(variantTemplate)} loading={variantLoading} error={variantError} onClose={closeTemplate} onAdd={(item, uom, rate) => { addConfiguredItem(item, uom, rate); closeTemplate() }} resolvePrice={resolvePosPrice} onMissingPrice={(item, uom) => setMissingPrice({ item, uom })} />}{showClosing && shift && <PosClosingPanel paymentMethods={paymentMethods} balances={closingBalances} busy={busy} onChange={setClosingBalances} onClose={closeShift} />}{showHistory && shift && <SaleHistory sales={history.data ?? []} loading={history.isPending} error={history.error instanceof Error ? history.error.message : undefined} currency={currency} onRefresh={() => history.refetch()} onReturn={returnSale} onPrint={printSale} />}{!shift && selectedProfile && <section className="pos-opening card"><div className="pos-section-heading"><div><h2>{t("posPage.openingTitle")}</h2><span>{selectedProfile.company} · {selectedProfile.warehouse}</span></div><span>{t("posPage.openingFund")}</span></div><div className="pos-opening-lines">{paymentMethods.map((method) => <Field label={method.mode_of_payment} key={method.mode_of_payment}><Input type="number" min="0" step="0.01" value={openingBalances.find((line) => line.modeOfPayment === method.mode_of_payment)?.amount ?? 0} onChange={(event) => setOpeningBalances((current) => paymentMethods.map((candidate) => ({ modeOfPayment: candidate.mode_of_payment, amount: candidate.mode_of_payment === method.mode_of_payment ? Number(event.target.value) : current.find((line) => line.modeOfPayment === candidate.mode_of_payment)?.amount ?? 0 })))} /></Field>)}</div><p className="muted">{t("posPage.openingHelp")}</p></section>}</section><PosLocalCartsSheet carts={localCarts} activeCartId={activeLocalCartId} open={showLocalCarts} currency={currency} onOpenChange={setShowLocalCarts} onSave={saveLocalCart} onResume={resumeLocalCart} onRename={renameLocalCart} onDelete={deleteLocalCart} />{shift && selectedProfile && <PosDraftsSheet drafts={drafts.data ?? []} open={showDrafts} loading={drafts.isPending || busy} error={drafts.error instanceof Error ? drafts.error.message : undefined} currency={currency} onOpenChange={setShowDrafts} onResume={resumeDraft} onDelete={deleteDraft} />}<PosPriceSheet line={priceLine} currency={currency} canEdit={canEditRate} open={showPriceSheet} onClose={() => setShowPriceSheet(false)} onApply={applyManualRate} /><PosMissingPriceDialog itemName={missingPrice?.item.item_name || missingPrice?.item.name || ''} uom={missingPrice?.uom.uom || ''} open={Boolean(missingPrice)} onOpenChange={(open) => { if (!open) setMissingPrice(null) }} onAddPrice={addMissingPrice} /><PosReturnSheet invoice={returnInvoice} remaining={returnRemaining} quantities={returnQuantities} open={Boolean(returnInvoice)} busy={busy} error={returnError} currency={currency} onChange={(index, quantity) => setReturnQuantities((current) => current.map((value, lineIndex) => lineIndex === index ? quantity : value))} onClose={() => { if (!returnDraftName) setReturnInvoice(null) }} onSubmit={submitReturn} />{confirmDialog}<PosSaleComplete sale={completedSale} onPrint={(name) => void printSale(name)} onEmail={emailReceipt} loadEmail={customerEmail} onNewOrder={startNewOrder} /><PosCustomerCreateSheet open={showCustomerCreate} busy={busy} error={customerCreateError} onOpenChange={setShowCustomerCreate} onCreate={createCustomer} /></>
+  return <><section className="pos-workspace"><PageHeader title={t("posPage.title")} action={<div className="pos-page-header-actions"><div className="pos-page-context"><span>{shift ? t("posPage.shiftStatus", { name: shift.name }) : t("posPage.noShift")}</span>{selectedProfile && <small>{selectedProfile.company} · {selectedProfile.warehouse}</small>}</div><div className="pos-toolbar-actions">{!shift ? <Button onClick={openShift} disabled={busy || Boolean(pendingSale) || !selectedProfile || !paymentMethods.length || methods.isPending || openEntries.isPending || (!canOpenShift && !openEntries.data?.length)}>{busy ? <><Spinner /> {t("posPage.opening")}</> : methods.isPending ? <><Spinner /> {t("posPage.loadingPayments")}</> : t("posPage.openShift")}</Button> : <IconButton variant="danger" label={t("posPage.prepareClose")} onClick={prepareClose} disabled={busy || Boolean(pendingSale) || (!canCloseShift && !closingDocument)} loading={busy} icon={<ClipboardCheck aria-hidden="true" />} />}<DropdownMenu><DropdownMenuTrigger asChild><IconButton variant="secondary" label={t("pos.mobile.moreActions")} disabled={busy} icon={<Ellipsis aria-hidden="true" />} /></DropdownMenuTrigger><DropdownMenuContent align="end"><PosAuxiliaryActions showHistory={showHistory} onToggleHistory={() => setShowHistory((current) => !current)} onOpenDrafts={() => { if (!pendingSale) setShowDrafts(true) }} onOpenLocalCarts={() => { if (!pendingSale) setShowLocalCarts(true) }} onOpenQuotations={featureFlags.quotationsView && can('Quotation', 'read') ? () => navigate('/pos/cotizaciones?profile=' + encodeURIComponent(selectedProfile?.name ?? '')) : undefined} historyDisabled={!shift} draftsDisabled={!shift || Boolean(pendingSale)} localCartsDisabled={Boolean(pendingSale) || !localCartsHydrated} /></DropdownMenuContent></DropdownMenu></div></div>} /><div className="pos-toolbar card"><div className="pos-toolbar-main"><Field label={t("posPage.profileLabel")}><Select value={selectedProfile?.name ?? undefined} onValueChange={(value) => { setProfileName(value); setCustomer(posPreferences.defaultCustomer) }} disabled={Boolean(shift) || Boolean(pendingSale)}><SelectTrigger aria-label={t("posPage.profileLabel")} className="pos-shift-selector"><SelectValue placeholder={t("posPage.selectProfile")} /></SelectTrigger><SelectContent align="start">{(profiles.data ?? []).map((item) => <SelectItem value={item.name} key={item.name}>{item.name}</SelectItem>)}</SelectContent></Select></Field>{customerPicker('pos-toolbar-customer')}</div></div>{localCartsError && <Notice tone="warning"><p>{t('pos.localCarts.verifyFailed')}</p><Button type="button" variant="secondary" onClick={() => setLocalCartsRetry((value) => value + 1)}>{t('settings.permissions.retry')}</Button></Notice>}{message && <div className="pos-status-message" role="status" aria-live="polite"><span>{message}</span><button type="button" onClick={() => setMessage('')} aria-label={t('common.close')}><X aria-hidden="true" /></button></div>}{!profiles.isPending && !profiles.data?.length && <Notice>{t("posPage.noProfiles")}</Notice>}{methods.isError && <Notice>{methods.error instanceof Error ? methods.error.message : t("posPage.paymentMethodsError")}</Notice>}{!methods.isPending && !methods.data?.length && <Notice tone="warning">{t("posPage.paymentMethodsInvalid")}</Notice>}{(!methods.isPending && !paymentMethods.length) && <Notice tone="warning">{t("posPage.paymentMethodsMissing")}</Notice>}{posSettings.isError && <Notice tone="warning">{t("posPage.settingsFallback")}</Notice>}{!catalog.data && <Notice tone="warning">{t("posPage.catalogMissing")}</Notice>}{shift && <PosMobileTabs value={mobileView} count={cartCount} fixed={showMobileTabs} showHistory={showHistory} onChange={setMobileView} onToggleHistory={() => setShowHistory((current) => !current)} onOpenDrafts={() => { if (!pendingSale) setShowDrafts(true) }} onOpenQuotations={featureFlags.quotationsView && can('Quotation', 'read') ? () => navigate('/pos/cotizaciones?profile=' + encodeURIComponent(selectedProfile?.name ?? '')) : undefined} onOpenLocalCarts={() => { if (!pendingSale) setShowLocalCarts(true) }} draftsDisabled={!shift || Boolean(pendingSale)} localCartsDisabled={Boolean(pendingSale) || !localCartsHydrated} />}{showScrollTop && <button type="button" className="pos-scroll-top is-visible" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} aria-label={t("posPage.scrollTop")}>↑</button>}{cartFeedback && <div className="pos-cart-feedback" role="status" aria-live="polite">{cartFeedback.text}</div>}{pendingSale && <Notice tone="warning"><div className="pos-pending-sale" role="status"><div><strong>{!pendingSalePermissions.can('read') ? t('pos.localCarts.pendingNotVerified') : pendingSale.status === 'draft' ? t('pos.messages.pendingSaleDraft', { name: pendingSale.name }) : pendingSale.status === 'submitted' ? t('pos.messages.pendingSaleSubmitted', { name: pendingSale.name }) : t('pos.messages.pendingSaleUnknown', { name: pendingSale.name })}</strong><span>{t('pos.sales.linesTotal', { count: lines.length, total: money(totals.total, currency) })}</span></div><Button variant="secondary" size="compact" onClick={submitSale} disabled={busy || !pendingSalePermissions.can('read')}>{busy ? <><Spinner /> {t('posPage.confirming')}</> : t('pos.messages.verifyPendingSale')}</Button></div></Notice>}{shift && <div className="pos-layout" inert={Boolean(pendingSale) || !localCartsHydrated}><div className={`pos-mobile-products ${mobileView === 'products' ? 'is-visible' : ''}`}><ProductPicker items={posItems} autoAdd={profileFlag('auto_add_item_to_cart')} hideUnavailable={profileFlag('hide_unavailable_items')} showPriceLinks={canEditRate} stockUpdatedAt={stock.data?.updatedAt} prices={prices.data?.prices ?? []} priceList={selectedProfile?.selling_price_list} currency={currency} lines={lines} variantsByTemplate={variantsByTemplate} autoFocus={posPreferences.autoFocusProductSearch} client={client} profileId={profileId} showImages={posPreferences.showProductImages} onToggleImages={() => { const next = { ...posPreferences, showProductImages: !posPreferences.showProductImages }; setPosPreferences(next); writePosPreferences(profileId, next) }} onAdd={addItem} onDecrease={decreaseItem} onOpenTemplate={openTemplate} /></div><div className={`pos-mobile-cart ${mobileView === 'cart' ? 'is-visible' : ''}`}><div className="pos-sale-column"><Cart lines={lines} taxRows={taxRows} currency={currency} canEditRate={canEditRate} canDiscount={canDiscount} compactTotals={showPayment} onEditPrice={(index) => { if (!pendingSale) { setPriceLineIndex(index); setShowPriceSheet(true) } }} onChange={(index, patch) => { if (!pendingSale) setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, ...patch } : line)) }} onRemove={(index) => { if (!pendingSale) setLines((current) => current.filter((_, lineIndex) => lineIndex !== index)) }} />{customerPicker('pos-sale-customer')}{showPayment && <Payments methods={paymentMethods} payments={payments} total={totals.total} currency={currency} cashMethods={cashMethods} notice={paymentError || undefined} onChange={updatePayment} />}<div className="pos-sale-actions">{showPayment ? <Button fullWidth onClick={submitSale} disabled={busy || Boolean(pendingSale) || !lines.length || Boolean(paymentError) || !canCharge}>{busy ? <><Spinner /> {t("posPage.confirming")}</> : <>{t("posPage.confirmCharge", { total: money(totals.total, currency) })}<kbd className="pos-kbd">{shortcutLabel('Enter')}</kbd></>}</Button> : <Button fullWidth onClick={beginPayment} disabled={busy || Boolean(pendingSale) || !lines.length || !canCharge}>{t("posPage.charge", { total: money(totals.total, currency) })}<kbd className="pos-kbd">F9</kbd></Button>}<Button fullWidth variant="secondary" onClick={saveDraft} disabled={busy || Boolean(pendingSale) || !lines.length || !canSaveInvoice}>{activeDraftName ? t("posPage.saveChanges") : t("posPage.saveCart")}</Button><Button fullWidth variant="secondary" onClick={cancelSale} disabled={Boolean(pendingSale) || !lines.length}>{t("posPage.cancelSale")}</Button></div></div></div></div>}{variantTemplate && <PosVariantSheet template={variantTemplate} variants={variantOptions} hideUnavailable={profileFlag('hide_unavailable_items')} prices={prices.data?.prices ?? []} priceList={selectedProfile?.selling_price_list} currency={currency} cartLines={lines} open={Boolean(variantTemplate)} loading={variantLoading} error={variantError} onClose={closeTemplate} onAdd={(item, uom, rate) => { addConfiguredItem(item, uom, rate); closeTemplate() }} resolvePrice={resolvePosPrice} onMissingPrice={(item, uom) => setMissingPrice({ item, uom })} />}{showClosing && shift && <PosClosingPanel paymentMethods={paymentMethods} balances={closingBalances} busy={busy} onChange={setClosingBalances} onClose={closeShift} />}{showHistory && shift && <SaleHistory sales={history.data ?? []} loading={history.isPending} error={history.error instanceof Error ? history.error.message : undefined} currency={currency} onRefresh={() => history.refetch()} onReturn={can(invoiceMode, 'create') && can(invoiceMode, 'submit') ? returnSale : undefined} onPrint={can(invoiceMode, 'print') ? printSale : undefined} />}{!shift && selectedProfile && <section className="pos-opening card"><div className="pos-section-heading"><div><h2>{t("posPage.openingTitle")}</h2><span>{selectedProfile.company} · {selectedProfile.warehouse}</span></div><span>{t("posPage.openingFund")}</span></div><div className="pos-opening-lines">{paymentMethods.map((method) => <Field label={method.mode_of_payment} key={method.mode_of_payment}><Input type="number" min="0" step="0.01" value={openingBalances.find((line) => line.modeOfPayment === method.mode_of_payment)?.amount ?? 0} onChange={(event) => setOpeningBalances((current) => paymentMethods.map((candidate) => ({ modeOfPayment: candidate.mode_of_payment, amount: candidate.mode_of_payment === method.mode_of_payment ? Number(event.target.value) : current.find((line) => line.modeOfPayment === candidate.mode_of_payment)?.amount ?? 0 })))} /></Field>)}</div><p className="muted">{t("posPage.openingHelp")}</p></section>}</section><PosLocalCartsSheet carts={localCarts} activeCartId={activeLocalCartId} open={showLocalCarts} currency={currency} onOpenChange={setShowLocalCarts} onSave={saveLocalCart} onResume={resumeLocalCart} onRename={renameLocalCart} onDelete={deleteLocalCart} />{shift && selectedProfile && <PosDraftsSheet drafts={drafts.data ?? []} open={showDrafts} loading={drafts.isPending || busy} error={drafts.error instanceof Error ? drafts.error.message : undefined} currency={currency} onOpenChange={setShowDrafts} onResume={resumeDraft} onDelete={deleteDraft} />}<PosPriceSheet line={priceLine} currency={currency} canEdit={canEditRate} open={showPriceSheet} onClose={() => setShowPriceSheet(false)} onApply={applyManualRate} /><PosMissingPriceDialog itemName={missingPrice?.item.item_name || missingPrice?.item.name || ''} uom={missingPrice?.uom.uom || ''} open={Boolean(missingPrice)} onOpenChange={(open) => { if (!open) setMissingPrice(null) }} onAddPrice={addMissingPrice} /><PosReturnSheet invoice={returnInvoice} remaining={returnRemaining} quantities={returnQuantities} open={Boolean(returnInvoice)} busy={busy} error={returnError} currency={currency} onChange={(index, quantity) => setReturnQuantities((current) => current.map((value, lineIndex) => lineIndex === index ? quantity : value))} onClose={() => { if (!returnDraftName) setReturnInvoice(null) }} onSubmit={submitReturn} />{confirmDialog}<PosSaleComplete sale={completedSale} onPrint={can(invoiceMode, 'print') ? (name) => void printSale(name) : undefined} onEmail={can(invoiceMode, 'email') ? emailReceipt : undefined} loadEmail={customerEmail} onNewOrder={startNewOrder} /><PosCustomerCreateSheet open={showCustomerCreate} busy={busy} error={customerCreateError} onOpenChange={setShowCustomerCreate} onCreate={createCustomer} /></>
 }

@@ -6,6 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Tabs, TabsContent, TabsList, TabsTrigger } from './ui/tabs'
 import { ErpNextImageUploadError, type createErpNextClient } from '../lib/erpnext'
 import type { VariantItem } from '../lib/types'
+import { useDocumentPermissions } from './use-document-permissions'
 
 type Client = ReturnType<typeof createErpNextClient>
 type ImageSource = 'link' | 'upload'
@@ -27,6 +28,7 @@ function checkPublicImage(url: string) {
 
 export function PendingImageEditor({ client, item, onClose, onSaved }: { client: Client; item: VariantItem | null; onClose: () => void; onSaved: (imageUrl: string) => Promise<void> }) {
   const { t } = useTranslation()
+  const permission = useDocumentPermissions(client, 'Item', item?.name, ['write'])
   const [source, setSource] = useState<ImageSource>('link')
   const [imageUrl, setImageUrl] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -53,7 +55,7 @@ export function PendingImageEditor({ client, item, onClose, onSaved }: { client:
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!item || saveLock.current) return
+    if (!item || saveLock.current || !permission.can('write')) return
     if (source === 'upload' && (!file || !file.type.startsWith('image/') || file.size === 0)) {
       setError(t('pendingPage.imageFileInvalid'))
       return
@@ -111,10 +113,11 @@ export function PendingImageEditor({ client, item, onClose, onSaved }: { client:
             {file ? <Card className="flex items-center gap-3 p-3 shadow-none"><CardContent className="flex min-w-0 items-center gap-3"><img className="size-12 rounded-md border object-cover" src={previewUrl} alt="" /><span className="min-w-0"><strong className="block truncate text-sm">{file.name}</strong><span className="muted text-xs">{t('pendingPage.imageFileSize', { size: (file.size / 1024).toFixed(0) })}</span></span></CardContent></Card> : <p className="muted text-sm">{t('pendingPage.imageFileHint')}</p>}
           </TabsContent>
         </Tabs>
+        {item && !permission.loading && !permission.can('write') && <Alert className="notice-warning" role="alert"><AlertDescription>{t(permission.error ? 'settings.permissions.failed' : 'settings.permissions.deniedDescription')}</AlertDescription></Alert>}
         {error && <Alert className="notice-warning" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
         <DialogFooter>
           <Button type="button" variant="secondary" onClick={onClose} disabled={busy}>{t('common.cancel')}</Button>
-          <Button type="submit" loading={busy} disabled={busy || (source === 'link' ? !imageUrl.trim() : !file || !file.type.startsWith('image/') || file.size === 0)}>{busy ? t(source === 'link' ? 'pendingPage.imageVerifying' : 'pendingPage.imageUploading') : t('pendingPage.imageSave')}</Button>
+          <Button type="submit" loading={busy} disabled={busy || !permission.can('write') || (source === 'link' ? !imageUrl.trim() : !file || !file.type.startsWith('image/') || file.size === 0)}>{busy ? t(source === 'link' ? 'pendingPage.imageVerifying' : 'pendingPage.imageUploading') : t('pendingPage.imageSave')}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

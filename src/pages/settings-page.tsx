@@ -24,6 +24,7 @@ import { DEFAULT_APP_PREFERENCES, readAppPreferences, writeAppPreferences, type 
 import { useTranslation } from 'react-i18next'
 import { readPendingPreferences, writePendingPreferences, type PendingPreferences } from '../lib/pending-preferences'
 import { downloadMissingProductImages } from '../lib/product-image-sync'
+import { usePermissions } from '../components/permissions-provider'
 
 const TAB_VALUES = ['account', 'operation', 'interface', 'data'] as const
 type SettingsTab = typeof TAB_VALUES[number]
@@ -68,16 +69,17 @@ function UserDetail({ label, value }: { label: string; value?: string }) {
   return <div><dt>{label}</dt><dd>{value}</dd></div>
 }
 
-export function SettingsPage({ connection, onLock }: { connection: ConnectionProfile; onLock: () => void }) {
+export function SettingsPage({ connection, cacheProfileId, onLock }: { connection: ConnectionProfile; cacheProfileId: string; onLock: () => void }) {
   const { t } = useTranslation()
+  const permissions = usePermissions()
   const id = useId()
   const client = useMemo(() => createErpNextClient(connection), [connection])
   const [searchParams, setSearchParams] = useSearchParams()
-  const activeTab = resolveTab(searchParams.get('tab'))
+  const activeTab = permissions.snapshot ? resolveTab(searchParams.get('tab')) : 'account'
   const userQuery = useQuery({ queryKey: queryKeys.settings.userProfile(connection.id), queryFn: () => loadUserProfile(client) })
-  const posProfilesQuery = useQuery({ queryKey: queryKeys.pos.profiles(connection.id), queryFn: async () => (await client.listDocuments<PosProfile>('POS Profile', { fields: ['name', 'company', 'warehouse', 'currency', 'disabled'], pageLength: 100, orderBy: 'name asc' })).data.filter((profile) => profile.disabled !== true && profile.disabled !== 1 && String(profile.disabled) !== '1') })
-  const pendingPriceListsQuery = useQuery({ queryKey: queryKeys.prices.lists(connection.id), queryFn: async () => (await client.listDocuments<PriceList>('Price List', { fields: ['name', 'selling', 'buying', 'enabled'], filters: [['enabled', '=', 1]], pageLength: 500, orderBy: 'name asc' })).data })
-  const customersQuery = useQuery({ queryKey: queryKeys.pos.customers(connection.id), queryFn: async () => (await client.listDocuments<{ name: string; customer_name?: string }>('Customer', { fields: ['name', 'customer_name'], filters: [['disabled', '=', 0]], pageLength: 500, orderBy: 'customer_name asc' })).data })
+  const posProfilesQuery = useQuery({ queryKey: queryKeys.pos.profiles(connection.id), enabled: permissions.can('POS Profile', 'read'), queryFn: async () => (await client.listDocuments<PosProfile>('POS Profile', { fields: ['name', 'company', 'warehouse', 'currency', 'disabled'], pageLength: 100, orderBy: 'name asc' })).data.filter((profile) => profile.disabled !== true && profile.disabled !== 1 && String(profile.disabled) !== '1') })
+  const pendingPriceListsQuery = useQuery({ queryKey: queryKeys.prices.lists(connection.id), enabled: permissions.can('Price List', 'read'), queryFn: async () => (await client.listDocuments<PriceList>('Price List', { fields: ['name', 'selling', 'buying', 'enabled'], filters: [['enabled', '=', 1]], pageLength: 500, orderBy: 'name asc' })).data })
+  const customersQuery = useQuery({ queryKey: queryKeys.pos.customers(connection.id), enabled: permissions.can('Customer', 'read'), queryFn: async () => (await client.listDocuments<{ name: string; customer_name?: string }>('Customer', { fields: ['name', 'customer_name'], filters: [['disabled', '=', 0]], pageLength: 500, orderBy: 'customer_name asc' })).data })
   const [posDraft, setPosDraft] = useState<PosPreferences>(() => readPosPreferences(connection.id))
   const [posMessage, setPosMessage] = useState('')
   const [posError, setPosError] = useState('')
@@ -137,7 +139,7 @@ export function SettingsPage({ connection, onLock }: { connection: ConnectionPro
     setImageSyncMessage('')
     setImageSyncError('')
     try {
-      const result = await downloadMissingProductImages(client, connection.id, (completed, total) => setImageSync({ completed, total }), { force })
+      const result = await downloadMissingProductImages(client, cacheProfileId, (completed, total) => setImageSync({ completed, total }), { force })
       const failureExamples = result.failureDetails.map((error) => t('productImages.syncFailureExample', { error })).join(' ')
       const remainingFailures = result.failed > result.failureDetails.length ? ` ${t('productImages.syncMoreFailures', { count: result.failed - result.failureDetails.length })}` : ''
       setImageSyncMessage(`${t('productImages.syncComplete', result)} ${failureExamples}${remainingFailures}`.trim())
@@ -173,10 +175,20 @@ export function SettingsPage({ connection, onLock }: { connection: ConnectionPro
     <PageHeader title={t('settings.title')} description={t('settings.description')} />
     <Tabs value={activeTab} onValueChange={selectTab} className="settings-layout">
       <TabsList aria-label={t('settings.sections')} className="settings-nav">
-        {TAB_VALUES.map((tab) => { const Icon = TAB_ICONS[tab]; return <TabsTrigger key={tab} value={tab} className="settings-nav-item"><Icon aria-hidden="true" strokeWidth={1.8} /><span>{t(`settings.tabs.${tab}`)}</span></TabsTrigger> })}
+        {TAB_VALUES.map((tab) => { const Icon = TAB_ICONS[tab]; return <TabsTrigger key={tab} value={tab} disabled={!permissions.snapshot && tab !== 'account'} className="settings-nav-item"><Icon aria-hidden="true" strokeWidth={1.8} /><span>{t(`settings.tabs.${tab}`)}</span></TabsTrigger> })}
       </TabsList>
 
       <TabsContent value="account" className="settings-panel">
+        <Card className="settings-card">
+          <CardHeader><CardTitle as="h2">{t('settings.permissions.title')}</CardTitle><CardDescription>{t('settings.permissions.description')}</CardDescription></CardHeader>
+          <CardContent>
+            {permissions.loading && <p role="status"><Spinner /> {t('settings.permissions.loading')}</p>}
+            {permissions.error && <Notice tone="error">{t('settings.permissions.failed')}: {permissions.error}</Notice>}
+            {permissions.cacheFailures.length > 0 && <Notice tone="warning">{t('settings.permissions.cacheFailed', { caches: permissions.cacheFailures.map((id) => t(`cache.labels.${id}`)).join(', ') })}</Notice>}
+            {permissions.snapshot && <p role="status">{t('settings.permissions.updated', { user: permissions.snapshot.user, date: new Date(permissions.snapshot.checkedAt).toLocaleString() })}</p>}
+          </CardContent>
+          <CardFooter><Button type="button" onClick={() => void permissions.refresh()} disabled={permissions.loading}>{t('settings.permissions.refresh')}</Button></CardFooter>
+        </Card>
         <Card className="settings-card">
           <CardHeader><CardTitle as="h2">{t('settings.connection.title')}</CardTitle><CardDescription>{t('settings.connection.description')}</CardDescription></CardHeader>
           <CardContent>
@@ -317,7 +329,7 @@ export function SettingsPage({ connection, onLock }: { connection: ConnectionPro
       </TabsContent>
 
       <TabsContent value="data" className="settings-panel">
-        <CacheManagerPanel client={client} profileId={connection.id} activeProfile={activeProfile} />
+        <CacheManagerPanel client={client} profileId={cacheProfileId} activeProfile={activeProfile} />
         <Card className="settings-card">
           <CardHeader><CardTitle as="h2">{t('productImages.cacheTitle')}</CardTitle><CardDescription>{t('productImages.cacheDescription')}</CardDescription><CardAction className="settings-card-actions"><Button type="button" variant="secondary" onClick={() => void refreshMissingImages()} disabled={Boolean(imageSync)}>{imageSync ? <><Spinner /> {t('productImages.syncing')}</> : t('productImages.syncAction')}</Button><Button type="button" variant="secondary" onClick={() => void forceImageDownload()} disabled={Boolean(imageSync)}>{t('productImages.forceAction')}</Button></CardAction></CardHeader>
           {(imageSync || imageSyncMessage || imageSyncError) && <CardContent>

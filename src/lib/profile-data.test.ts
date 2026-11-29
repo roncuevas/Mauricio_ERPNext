@@ -7,6 +7,7 @@ import { readItemPriceCatalog, writeItemPriceCatalog } from './price-cache'
 import { listProductImages, writeProductImage } from './product-image-cache'
 import { emptyLocalCarts, readLocalPosCarts, writeLocalPosCarts } from './pos-local-carts'
 import type { ItemCatalogCache } from './types'
+import { newPermissionCacheScope } from './cache-scope'
 
 const catalog = (profileId: string) => ({ profileId, updatedAt: '2026-11-24', items: [{ name: 'Martillo', item_name: 'Martillo con nombre largo' }] }) as ItemCatalogCache
 
@@ -58,5 +59,17 @@ describe('profile data', () => {
     expect(localStorage.getItem('mauricio-erpnext:pos-preferences:centro')).toBeNull()
     expect((await measureProfileData('centro')).total).toBe(0)
     expect(await listProfilesWithData()).not.toContain('centro')
+  })
+
+  it('includes isolated permission caches while preserving user-owned carts', async () => {
+    const scope = newPermissionCacheScope('centro')
+    await seed(scope)
+    expect((await readLocalPosCarts('centro', 'Caja')).current.lines).toHaveLength(1)
+    expect((await measureProfileData('centro')).caches.map((entry) => entry.id)).toContain('products')
+    expect(await listProfilesWithData()).toContain('centro')
+    await clearProfileData('centro')
+    expect(await readItemCatalog(scope)).toBeNull()
+    expect(await listProductImages(scope)).toEqual([])
+    expect((await readLocalPosCarts('centro', 'Caja')).current.lines).toHaveLength(1)
   })
 })

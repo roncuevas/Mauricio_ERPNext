@@ -9,7 +9,7 @@ import { shortcutLabel } from '../lib/shortcuts'
 export type CompletedSale = { name: string; customer: string; customerId: string; total?: number; paid?: number; change?: number; currency: string }
 
 /** Post-sale summary, like ERPNext's order summary: receipt, email and a new order. */
-export function PosSaleComplete({ sale, onPrint, onEmail, loadEmail, onNewOrder }: { sale: CompletedSale | null; onPrint: (name: string) => void; onEmail: (name: string, recipient: string) => Promise<void>; loadEmail: () => Promise<string>; onNewOrder: () => void }) {
+export function PosSaleComplete({ sale, onPrint, onEmail, loadEmail, onNewOrder }: { sale: CompletedSale | null; onPrint?: (name: string) => void; onEmail?: (name: string, recipient: string) => Promise<void>; loadEmail: () => Promise<string>; onNewOrder: () => void }) {
   const { t } = useTranslation()
   const [emailOpen, setEmailOpen] = useState(false)
   const [recipient, setRecipient] = useState('')
@@ -23,13 +23,13 @@ export function PosSaleComplete({ sale, onPrint, onEmail, loadEmail, onNewOrder 
   }
   async function send(event: FormEvent) {
     event.preventDefault()
-    if (!sale || !recipient.trim()) return
+    if (!sale || !recipient.trim() || !onEmail) return
     setSending(true); setStatus(null)
     try { await onEmail(sale.name, recipient.trim()); setStatus({ tone: 'ok', text: t('pos.complete.emailSent', { email: recipient.trim() }) }); setEmailOpen(false) } catch (error) { setStatus({ tone: 'error', text: error instanceof Error ? error.message : t('pos.complete.emailError') }) } finally { setSending(false) }
   }
   // Ctrl/⌘+P prints the receipt (ERPNext shortcut) instead of the browser page.
   useEffect(() => {
-    if (!sale) return
+    if (!sale || !onPrint) return
     const onKeyDown = (event: KeyboardEvent) => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') { event.preventDefault(); onPrint(sale.name) } }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -50,8 +50,8 @@ export function PosSaleComplete({ sale, onPrint, onEmail, loadEmail, onNewOrder 
       {emailOpen && <form className="pos-complete-email" onSubmit={send}><Field label={t('pos.complete.emailLabel')}><Input type="email" required autoFocus value={recipient} onChange={(event) => setRecipient(event.target.value)} /></Field><Button type="submit" variant="secondary" disabled={sending}>{sending ? <><Spinner /> {t('pos.complete.sending')}</> : t('pos.complete.send')}</Button></form>}
       {status && <p className="pos-complete-status" data-tone={status.tone} role="status">{status.text}</p>}
       <DialogFooter className="pos-complete-actions">
-        <Button type="button" variant="secondary" onClick={() => sale && onPrint(sale.name)}>{t('pos.complete.print')}<kbd className="pos-kbd">{shortcutLabel('P')}</kbd></Button>
-        {!emailOpen && <Button type="button" variant="secondary" onClick={() => void openEmail()}>{t('pos.complete.email')}</Button>}
+        {onPrint && <Button type="button" variant="secondary" onClick={() => sale && onPrint(sale.name)}>{t('pos.complete.print')}<kbd className="pos-kbd">{shortcutLabel('P')}</kbd></Button>}
+        {onEmail && !emailOpen && <Button type="button" variant="secondary" onClick={() => void openEmail()}>{t('pos.complete.email')}</Button>}
         <Button type="button" autoFocus onClick={close}>{t('pos.complete.newOrder')}</Button>
       </DialogFooter>
     </DialogContent>

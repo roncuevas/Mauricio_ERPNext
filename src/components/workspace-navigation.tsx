@@ -2,6 +2,8 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Tabs, TabsList, TabsTrigger } from './ui/tabs'
 import { featureFlags } from '../lib/feature-flags'
+import { usePermissions } from './permissions-provider'
+import { canVisitRoute } from '../lib/permissions'
 
 type WorkspaceTab = { value: string; labelKey: string; descriptionKey?: string; to: string; matches: (pathname: string) => boolean }
 type Workspace = { id: string; labelKey: string; descriptionKey: string; tabs: WorkspaceTab[] }
@@ -43,13 +45,15 @@ const workspaces: Workspace[] = [
 
 export function WorkspaceNavigation() {
   const { t } = useTranslation()
+  const { snapshot } = usePermissions()
   const translate = (key: string) => String((t as unknown as (key: string) => unknown)(key))
   const location = useLocation()
   const navigate = useNavigate()
   const catalogSearch = ['/items', '/prices'].includes(location.pathname) ? new URLSearchParams(location.search).get('search') : null
   const workspace = workspaces.find((candidate) => candidate.tabs.some((tab) => tab.matches(location.pathname)))
-  if (!workspace || workspace.tabs.length < 2) return null
-  const activeTab = workspace.tabs.find((tab) => tab.matches(location.pathname)) ?? workspace.tabs[0]
+  const tabs = workspace?.tabs.filter((tab) => snapshot && canVisitRoute(snapshot, tab.to)) ?? []
+  if (!workspace || tabs.length < 2) return null
+  const activeTab = tabs.find((tab) => tab.matches(location.pathname)) ?? tabs[0]
 
   return <section className="workspace-navigation mb-6 grid min-w-0 gap-3" aria-label={t('navigation.currentSection', { section: translate(workspace.labelKey) })}>
     <div className="workspace-navigation-header flex min-w-0 flex-wrap items-end justify-between gap-3">
@@ -60,9 +64,9 @@ export function WorkspaceNavigation() {
       <span className="workspace-navigation-hint text-xs text-[var(--color-muted)]">{t('navigation.lazyLoading')}</span>
     </div>
     <div className="workspace-navigation-tabs">
-      <Tabs value={activeTab.value} onValueChange={(value) => { const tab = workspace.tabs.find((candidate) => candidate.value === value); if (tab && tab.value !== activeTab.value) navigate(catalogSearch && ['/items', '/prices'].includes(tab.to) ? `${tab.to}?search=${encodeURIComponent(catalogSearch)}` : tab.to) }}>
+      <Tabs value={activeTab.value} onValueChange={(value) => { const tab = tabs.find((candidate) => candidate.value === value); if (tab && tab.value !== activeTab.value) navigate(catalogSearch && ['/items', '/prices'].includes(tab.to) ? `${tab.to}?search=${encodeURIComponent(catalogSearch)}` : tab.to) }}>
         <TabsList aria-label={t('navigation.currentSection', { section: translate(workspace.labelKey) })} className="workspace-navigation-tab-list">
-          {workspace.tabs.map((tab) => <TabsTrigger key={tab.value} value={tab.value} className="workspace-navigation-tab whitespace-nowrap">{translate(tab.labelKey)}</TabsTrigger>)}
+          {tabs.map((tab) => <TabsTrigger key={tab.value} value={tab.value} className="workspace-navigation-tab whitespace-nowrap">{translate(tab.labelKey)}</TabsTrigger>)}
         </TabsList>
       </Tabs>
     </div>

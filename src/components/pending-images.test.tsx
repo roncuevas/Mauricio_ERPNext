@@ -8,6 +8,7 @@ import type { VariantItem } from '../lib/types'
 
 vi.mock('react-i18next', () => ({ initReactI18next: { type: '3rdParty', init: () => {} }, useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'es' } }) }))
 vi.mock('../lib/product-image-cache', () => ({ readProductImage: async () => null, writeProductImage: async () => undefined }))
+vi.mock('./permissions-provider', () => ({ usePermissions: () => ({ can: () => true }) }))
 
 beforeAll(() => {
   ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -25,7 +26,7 @@ describe('PendingImages', () => {
   })
 
   async function render(items: VariantItem[], view: MissingImageView = 'tree') {
-    const client = { setItemImage: vi.fn(async (_name: string, url: string) => url), isExternalImageUrl: (url: string) => url.startsWith('https://'), getImage: vi.fn(async () => new Blob(['x'])), getDocument: vi.fn() }
+    const client = { hasPermission: vi.fn(async () => true), setItemImage: vi.fn(async (_name: string, url: string) => url), isExternalImageUrl: (url: string) => url.startsWith('https://'), getImage: vi.fn(async () => new Blob(['x'])), getDocument: vi.fn() }
     const onImagesSaved = vi.fn(async () => false)
     const onMessage = vi.fn()
     container = document.createElement('div')

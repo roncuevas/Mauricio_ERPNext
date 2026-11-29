@@ -16,8 +16,10 @@ export const DEFAULT_POS_PREFERENCES: PosPreferences = {
   showProductImages: false,
 }
 
+import { baseProfileId } from './cache-scope'
+
 function storageKey(profileId: string) {
-  return `mauricio-erpnext:pos-preferences:${profileId}`
+  return `mauricio-erpnext:pos-preferences:${baseProfileId(profileId)}`
 }
 
 function normalize(value: unknown): PosPreferences {

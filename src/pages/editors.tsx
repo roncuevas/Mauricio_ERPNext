@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { MetadataDocEditor } from '../components/metadata-editor'
 import { Button, ButtonLink, Notice, PageHeader, Spinner } from '../components/ui'
 import { UomEditor, type UomEditorValues } from '../components/uom-editor'
+import { useDocumentPermissions } from '../components/use-document-permissions'
 import { createErpNextClient } from '../lib/erpnext'
 import { patchItemCatalog, readItemCatalog, writeItemCatalog } from '../lib/item-cache'
 import { patchVariantCatalog, readVariantCatalog } from '../lib/variant-cache'
@@ -93,6 +94,7 @@ function readUomValues(document: Record<string, unknown>): UomEditorValues {
 export function UomEditorPage({ client, profileId }: { client: Client; profileId: string }) {
   const { t } = useTranslation()
   const { name } = useParams<{ name: string }>()
+  const permission = useDocumentPermissions(client, 'Item', name, ['write'])
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -134,7 +136,7 @@ export function UomEditorPage({ client, profileId }: { client: Client; profileId
   }
 
   async function retryConversions() {
-    if (!name || !pendingConversions) return
+    if (!name || !pendingConversions || !permission.can('write')) return
     setBusy(true)
     setRecoveryError('')
     setError('')
@@ -189,7 +191,7 @@ export function UomEditorPage({ client, profileId }: { client: Client; profileId
   }
 
   async function save(next: UomEditorValues) {
-    if (!name) return
+    if (!name || !permission.can('write')) return
     setBusy(true)
     setError('')
     setRecoveryError('')
@@ -272,6 +274,7 @@ export function UomEditorPage({ client, profileId }: { client: Client; profileId
 
   if (!name) return <Notice>{t("editorsPage.uomMissingProduct")}</Notice>
   if (item.isError) return <Notice>{item.error.message}</Notice>
-  if (item.isPending || !values) return <Spinner />
+  if (item.isPending || !values || permission.loading) return <Spinner />
+  if (!permission.can('write')) return <section><Notice tone="warning">{t(permission.error ? 'settings.permissions.failed' : 'settings.permissions.deniedDescription')}</Notice><Button variant="secondary" onClick={() => navigate(returnTo)}>{t('editorsPage.backToProduct')}</Button></section>
   return <section><PageHeader title={t("editorsPage.uomTitle")} description={t("editorsPage.uomDescription")} action={<Button variant="secondary" onClick={() => navigate(returnTo)}>{t("editorsPage.backToProduct")}</Button>} /><UomEditor itemName={name} itemLabel={String(item.data.item_name ?? '')} values={values} uomOptions={uoms.data ?? []} busy={busy} error={recoveryError || error || (uoms.isError ? t("editorsPage.uomSuggestionsError", { error: uoms.error.message }) : '')} onRetryConversions={pendingConversions ? retryConversions : undefined} onSave={save} onCancel={() => navigate(returnTo)} /></section>
 }
