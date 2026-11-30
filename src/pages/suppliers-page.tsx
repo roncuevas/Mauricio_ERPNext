@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { useListPage } from '../components/use-list-page'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { MetadataDocEditor } from '../components/metadata-editor'
@@ -17,16 +18,18 @@ type Client = ReturnType<typeof createErpNextClient>
 
 export function SuppliersPage({ client, profileId }: { client: Client; profileId: string }) {
   const { can } = usePermissions()
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: queryKeys.catalog.supplier(profileId), queryFn: () => readSupplierCatalog(profileId), staleTime: Infinity })
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
+  const [showAll, setShowAll] = useState(false)
   const [creating, setCreating] = useState(false)
   const [syncMessage, setSyncMessage] = useState('')
   const meta = useQuery({ queryKey: queryKeys.metadata.doctype(profileId, 'Supplier'), queryFn: () => client.getDocTypeMeta('Supplier'), enabled: creating })
   const refresh = useMutation({ mutationFn: async () => { const suppliers = await listAllDocuments<Supplier>(client, 'Supplier', { fields: ['name', 'supplier_name', 'supplier_group', 'supplier_type', 'country', 'disabled'], orderBy: 'supplier_name asc' }, (count) => setSyncMessage(`Descargando proveedores: ${count}`)); const next: SupplierCatalogCache = { profileId, updatedAt: new Date().toISOString(), suppliers }; return writeSupplierCatalog(next) }, onSuccess: (next) => { queryClient.setQueryData(queryKeys.catalog.supplier(profileId), next); setSyncMessage(`Proveedores actualizados: ${next.suppliers.length}`) }, onError: (error) => setSyncMessage(error.message) })
-  const suppliers = (query.data?.suppliers ?? []).filter((supplier) => !search || [supplier.name, supplier.supplier_name, supplier.supplier_group, supplier.supplier_type, supplier.country].some((value) => String(value ?? '').toLocaleLowerCase().includes(search.toLocaleLowerCase())))
-  const supplierPage = useListPage(suppliers, search)
+  const suppliers = (query.data?.suppliers ?? []).filter((supplier) => (showAll || !supplier.disabled) && (!search || [supplier.name, supplier.supplier_name, supplier.supplier_group, supplier.supplier_type, supplier.country].some((value) => String(value ?? '').toLocaleLowerCase().includes(search.toLocaleLowerCase()))))
+  const supplierPage = useListPage(suppliers, `${search}|${showAll}`)
   async function onSaved(saved: Record<string, unknown>) { const created = { name: String(saved.name ?? ''), supplier_name: String(saved.supplier_name ?? saved.name ?? ''), supplier_group: String(saved.supplier_group ?? ''), supplier_type: String(saved.supplier_type ?? ''), country: String(saved.country ?? ''), disabled: Boolean(saved.disabled) }; const current = await readSupplierCatalog(profileId); if (current && created.name) { const next = { ...current, suppliers: [...current.suppliers.filter((supplier) => supplier.name !== created.name), created] }; await writeSupplierCatalog(next); queryClient.setQueryData(queryKeys.catalog.supplier(profileId), next) } else await queryClient.invalidateQueries({ queryKey: queryKeys.catalog.supplier(profileId) }); setCreating(false); setSyncMessage(`Proveedor creado: ${created.supplier_name}`) }
   return <section>
     <PageHeader
@@ -37,6 +40,7 @@ export function SuppliersPage({ client, profileId }: { client: Client; profileId
       status={<><span>{query.data ? `${query.data.suppliers.length} proveedores en caché` : 'Proveedores sin descargar'}</span>{syncMessage && <span className="font-medium text-blue-700">{syncMessage}</span>}</>}
     />
     {creating && <div className="mb-5">{meta.isError && <Notice>{meta.error.message}</Notice>}{meta.isPending ? <Spinner /> : <MetadataDocEditor client={client} profileId={profileId} doctype="Supplier" name={null} fields={meta.data?.fields ?? []} initialValues={{ supplier_type: 'Company' }} onClose={() => setCreating(false)} onSaved={onSaved} />}</div>}
+    <label className="flex items-center gap-2 mb-3"><input type="checkbox" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} /> {t('productsPage.filters.allStatuses')}</label>
     <div ref={supplierPage.topRef} className="card overflow-hidden">
       {query.isError && <div className="p-4"><Notice>{query.error.message}</Notice></div>}
       {refresh.isError && <div className="p-4"><Notice>{refresh.error.message}</Notice></div>}

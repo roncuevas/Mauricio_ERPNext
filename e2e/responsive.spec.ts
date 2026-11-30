@@ -108,6 +108,97 @@ async function refreshCatalog(page: Page) {
   await page.getByRole('button', { name: 'Refrescar catálogo' }).click()
 }
 
+test('shows active products by default and includes disabled products when requested', async ({ page }, testInfo) => {
+  await mockErpNext(page)
+  await page.route(/\/api\/resource\/Item\?/, async (route) => {
+    await route.fulfill({ json: { data: [
+      { name: 'ACTIVE-1', item_code: 'ACTIVE-1', item_name: 'Producto activo', disabled: 0 },
+      { name: 'DISABLED-1', item_code: 'DISABLED-1', item_name: 'Producto deshabilitado', disabled: 1 },
+    ] } })
+  })
+  await page.route(/\/api\/resource\/Item%20Price(?:\?|$)/, async (route) => {
+    await route.fulfill({ json: { data: [
+      { name: 'PRICE-A', item_code: 'ACTIVE-1', price_list: 'Standard Selling', selling: 1, price_list_rate: 10 },
+      { name: 'PRICE-D', item_code: 'DISABLED-1', price_list: 'Standard Selling', selling: 1, price_list_rate: 20 },
+    ] } })
+  })
+  await createConnection(page)
+  await page.goto('/items')
+  await refreshCatalog(page)
+  await expect(page.getByText('Producto activo').filter({ visible: true }).first()).toBeVisible()
+  await expect(page.getByText('Producto deshabilitado').filter({ visible: true })).toHaveCount(0)
+  await page.keyboard.press('Control+k')
+  const globalSearch = page.getByRole('dialog')
+  await globalSearch.locator('input').fill('Producto')
+  await expect(globalSearch.getByText('Producto activo').first()).toBeVisible()
+  await expect(globalSearch.getByText('Producto deshabilitado')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /Filtros/ }).filter({ visible: true }).click()
+  await page.getByRole('combobox', { name: 'Estado' }).click()
+  await page.getByRole('option', { name: 'Activos y deshabilitados' }).click()
+  await page.getByRole('button', { name: 'Listo' }).click()
+  await expect(page.getByText('Producto deshabilitado').filter({ visible: true }).first()).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Producto deshabilitado').filter({ visible: true }).first()).toBeVisible()
+  await page.screenshot({ path: `/private/tmp/mauricio-active-${testInfo.project.name}.png`, fullPage: true })
+  await page.goto('/variants')
+  await expect(page.getByText('Producto activo').filter({ visible: true }).first()).toBeVisible()
+  await expect(page.getByText('Producto deshabilitado').filter({ visible: true })).toHaveCount(0)
+  await page.getByRole('combobox', { name: 'Estado' }).click()
+  await page.getByRole('option', { name: 'Activos y deshabilitados' }).click()
+  await expect(page.getByText('Producto deshabilitado').filter({ visible: true }).first()).toBeVisible()
+  await page.screenshot({ path: `/private/tmp/mauricio-variants-${testInfo.project.name}.png`, fullPage: true })
+  await page.goto('/prices')
+  await expect(page.getByRole('heading', { name: 'Precios por producto' })).toBeVisible()
+  const actions = page.locator('details.mobile-actions')
+  if (await actions.isVisible()) await actions.locator('summary').click()
+  await page.getByRole('button', { name: 'Refrescar precios' }).filter({ visible: true }).click()
+  await expect(page.getByText('Producto activo').filter({ visible: true }).first()).toBeVisible()
+  await expect(page.getByText('Producto deshabilitado').filter({ visible: true })).toHaveCount(0)
+  await page.getByRole('button', { name: /Filtros/ }).filter({ visible: true }).click()
+  await page.getByRole('combobox', { name: 'Estado' }).click()
+  await page.getByRole('option', { name: 'Activos y deshabilitados' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('Producto deshabilitado').filter({ visible: true }).first()).toBeVisible()
+})
+
+test('filters disabled suppliers and inventory by default', async ({ page }, testInfo) => {
+  await mockErpNext(page)
+  await page.route(/\/api\/resource\/(Supplier|Company|Warehouse|Bin)\?/, async (route) => {
+    const resource = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() || '')
+    const data: Record<string, unknown[]> = {
+      Supplier: [{ name: 'SUP-A', supplier_name: 'Proveedor activo', disabled: 0 }, { name: 'SUP-D', supplier_name: 'Proveedor deshabilitado', disabled: 1 }],
+      Company: [{ name: 'Empresa demo', default_currency: 'MXN' }],
+      Warehouse: [{ name: 'Almacén demo', company: 'Empresa demo', disabled: 0, is_group: 0 }],
+      Bin: [{ name: 'BIN-A', item_code: 'ACTIVE-1', warehouse: 'Almacén demo', actual_qty: 5 }, { name: 'BIN-D', item_code: 'DISABLED-1', warehouse: 'Almacén demo', actual_qty: 3 }],
+    }
+    await route.fulfill({ json: { data: data[resource] ?? [] } })
+  })
+  await page.route(/\/api\/resource\/Item\?/, async (route) => route.fulfill({ json: { data: [
+    { name: 'ACTIVE-1', item_name: 'Producto activo', disabled: 0, is_stock_item: 1 },
+    { name: 'DISABLED-1', item_name: 'Producto deshabilitado', disabled: 1, is_stock_item: 1 },
+  ] } }))
+  await createConnection(page)
+  await page.goto('/suppliers')
+  await expect(page.getByRole('heading', { name: 'Proveedores' })).toBeVisible()
+  const actions = page.locator('details.mobile-actions')
+  if (await actions.isVisible()) await actions.locator('summary').click()
+  await page.getByRole('button', { name: 'Refrescar proveedores' }).filter({ visible: true }).click()
+  await expect(page.getByText('Proveedor activo')).toBeVisible()
+  await expect(page.getByText('Proveedor deshabilitado')).toHaveCount(0)
+  await page.getByRole('checkbox', { name: 'Activos y deshabilitados' }).check()
+  await expect(page.getByText('Proveedor deshabilitado')).toBeVisible()
+  await page.screenshot({ path: `/private/tmp/mauricio-suppliers-${testInfo.project.name}.png`, fullPage: true })
+  await page.goto('/stock')
+  await expect(page.getByText('Producto activo').first()).toBeVisible()
+  await expect(page.getByText('Producto deshabilitado')).toHaveCount(0)
+  await page.getByRole('checkbox', { name: 'Activos y deshabilitados' }).click()
+  await expect(page.getByRole('checkbox', { name: 'Activos y deshabilitados' })).toBeChecked()
+  await expect(page.getByText('Producto deshabilitado').first()).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Ajustar Producto deshabilitado' })).toHaveCount(0)
+  await page.screenshot({ path: `/private/tmp/mauricio-stock-${testInfo.project.name}.png`, fullPage: true })
+})
+
 test('opens a product in ERPNext from its record without leaving the workspace', async ({ page, context }, testInfo) => {
   await mockErpNext(page)
   await context.route('https://erp.example.test/app/**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>ERPNext</title>' }))

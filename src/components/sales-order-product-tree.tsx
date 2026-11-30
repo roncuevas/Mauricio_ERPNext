@@ -79,7 +79,8 @@ function ProductNode({ item, depth, childrenByParent, visibleNames, expanded, di
   </div>
 }
 
-export function SalesOrderProductTree({ items, prices, priceList, search, disabled = false, currency, onSearchChange, onAdd }: ProductTreeProps) {
+export function SalesOrderProductTree({ items: catalogItems, prices, priceList, search, disabled = false, currency, onSearchChange, onAdd }: ProductTreeProps) {
+  const items = useMemo(() => catalogItems.filter((item) => !item.disabled), [catalogItems])
   const { t } = useTranslation()
   const tree = useMemo(() => buildVariantTree(items), [items])
   const itemByName = useMemo(() => new Map(items.map((item) => [item.name, item])), [items])

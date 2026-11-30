@@ -30,7 +30,7 @@ export function StockPage({ client, profileId }: { client: Client; profileId: st
   const refresh = useMutation({ mutationFn: async () => { const data = await loadStockData(client, setSyncMessage); return writeStockCache({ profileId, updatedAt: new Date().toISOString(), ...data }) }, onSuccess: async (next) => { queryClient.setQueryData(queryKeys.catalog.stock(profileId), next); await queryClient.invalidateQueries({ queryKey: queryKeys.catalog.stock(profileId), refetchType: 'active' }); setSyncMessage('') }, onError: (error) => setSyncMessage(stockErrorMessage(error)) })
   const cache = stockQuery.data; const items = useMemo(() => cache?.items?.length ? cache.items : variantsQuery.data?.items ?? [], [cache?.items, variantsQuery.data?.items])
   const itemsByName = useMemo(() => new Map(items.map((item) => [item.name, item])), [items])
-  const company = searchParams.get('company') ?? ''; const warehouse = searchParams.get('warehouse') ?? ''; const search = searchParams.get('search') ?? ''; const page = Number(searchParams.get('page') ?? '1') || 1
+  const showAll = searchParams.get('status') === 'all'; const company = searchParams.get('company') ?? ''; const warehouse = searchParams.get('warehouse') ?? ''; const search = searchParams.get('search') ?? ''; const page = Number(searchParams.get('page') ?? '1') || 1
   const warehouses = useMemo(() => activeWarehouses(cache?.warehouses ?? [], company), [cache?.warehouses, company])
   // Each warehouse values its stock in its company's currency.
   const currencyByWarehouse = useMemo(() => {
@@ -38,11 +38,11 @@ export function StockPage({ client, profileId }: { client: Client; profileId: st
     return new Map((cache?.warehouses ?? []).map((candidate) => [candidate.name, currencies.get(candidate.company ?? '') ?? 'MXN']))
   }, [cache?.companies, cache?.warehouses])
   const money = (value: number | undefined, warehouseName: string) => Number(value ?? 0).toLocaleString('es-MX', { style: 'currency', currency: currencyByWarehouse.get(warehouseName) ?? 'MXN' })
-  const filtered = useMemo(() => stockSearch(visibleStockBins(cache?.bins ?? [], items, warehouses).filter((bin) => !warehouse || bin.warehouse === warehouse), items, search).sort((a, b) => a.warehouse.localeCompare(b.warehouse, 'es') || a.item_code.localeCompare(b.item_code, 'es')), [cache?.bins, items, search, warehouse, warehouses]); const paged = paginateStock(filtered, page)
-  const update = (values: Record<string, string>) => setSearchParams({ ...(company ? { company } : {}), ...(warehouse ? { warehouse } : {}), ...(search ? { search } : {}), ...values })
+  const filtered = useMemo(() => stockSearch(visibleStockBins(cache?.bins ?? [], items, warehouses).filter((bin) => (!warehouse || bin.warehouse === warehouse) && (showAll || !itemsByName.get(bin.item_code)?.disabled)), items, search).sort((a, b) => a.warehouse.localeCompare(b.warehouse, 'es') || a.item_code.localeCompare(b.item_code, 'es')), [cache?.bins, items, itemsByName, search, showAll, warehouse, warehouses]); const paged = paginateStock(filtered, page)
+  const update = (values: Record<string, string>) => setSearchParams({ ...(company ? { company } : {}), ...(warehouse ? { warehouse } : {}), ...(search ? { search } : {}), ...(showAll ? { status: 'all' } : {}), ...values })
   const returnQuery = stockReturnQuery(searchParams); const withQuery = (path: string) => `${path}${returnQuery ? `?${returnQuery}` : ''}`
   const adjustPath = (itemCode: string, binWarehouse: string) => { const query = new URLSearchParams(returnQuery); query.set('item', itemCode); query.set('itemWarehouse', binWarehouse); return `/stock/reconciliation?${query}` }
-  const hasFilters = Boolean(company || warehouse || search)
+  const hasFilters = Boolean(company || warehouse || search || showAll)
   const receiveAction = <ButtonLink to={withQuery('/stock/receipt')} className="stock-receive-action">{t('stockPage.receive')}</ButtonLink>
 
   const columns: ResponsiveColumn[] = [
@@ -68,21 +68,21 @@ export function StockPage({ client, profileId }: { client: Client; profileId: st
     </Empty>}
     {cache && <>
       <div className="stock-controls card"><div className="stock-filter-grid"><Field label={t('stockPage.company')}><Select value={company || '__all__'} onValueChange={(value) => update({ company: value === '__all__' ? '' : value, warehouse: '', page: '1' })}><SelectTrigger className="stock-select-trigger" aria-label={t('stockPage.company')}><SelectValue /></SelectTrigger><SelectContent align="start"><SelectItem value="__all__">{t('stockPage.allCompanies')}</SelectItem>{cache.companies.map((item) => <SelectItem key={item.name} value={item.name}>{item.company_name || item.name}</SelectItem>)}</SelectContent></Select></Field><Field label={t('stockPage.warehouse')}><Select value={warehouse || '__all__'} onValueChange={(value) => update({ warehouse: value === '__all__' ? '' : value, page: '1' })}><SelectTrigger className="stock-select-trigger" aria-label={t('stockPage.warehouse')}><SelectValue /></SelectTrigger><SelectContent align="start"><SelectItem value="__all__">{t('stockPage.allWarehouses')}</SelectItem>{warehouses.map((item) => <SelectItem key={item.name} value={item.name}>{item.warehouse_name || item.name}</SelectItem>)}</SelectContent></Select></Field><form className="stock-search" onSubmit={(event) => { event.preventDefault(); update({ search: searchInput.trim(), page: '1' }) }}><Field label={t('stockPage.product')}><SearchInput value={searchInput} onChange={(event) => setSearchInput(event.target.value)} onClear={() => { setSearchInput(''); update({ search: '', page: '1' }) }} clearable={Boolean(searchParams.get('search'))} placeholder={t('stockPage.searchPlaceholder')} /></Field><SearchButton label={t('stockPage.search')} /><StockFilterSheet open={filtersOpen} onOpenChange={setFiltersOpen} company={company} warehouse={warehouse} search={searchInput} companies={cache.companies} warehouses={warehouses} onCompany={(value) => update({ company: value, warehouse: '', page: '1' })} onWarehouse={(value) => update({ warehouse: value, page: '1' })} onSearch={setSearchInput} onApply={() => { update({ search: searchInput.trim(), page: '1' }); setFiltersOpen(false) }} /></form></div>
-        <div className="stock-summary"><span>{t('stockPage.realStock', { count: filtered.length })}</span><span>{t('stockPage.warehouses', { count: warehouses.length })}</span><span role="status">{syncMessage || t('stockPage.updated', { date: new Date(cache.updatedAt).toLocaleString() })}</span></div>
+        <div className="stock-summary"><label className="flex items-center gap-2"><input type="checkbox" checked={showAll} onChange={(event) => update({ status: event.target.checked ? 'all' : '', page: '1' })} /> {t('productsPage.filters.allStatuses')}</label><span>{t('stockPage.realStock', { count: filtered.length })}</span><span>{t('stockPage.warehouses', { count: warehouses.length })}</span><span role="status">{syncMessage || t('stockPage.updated', { date: new Date(cache.updatedAt).toLocaleString() })}</span></div>
       </div>
       {paged.rows.length ? <ResponsiveTable label={t('stockPage.title')} columns={columns} className="stock-table">
         {paged.rows.map((bin) => {
           const item = itemsByName.get(bin.item_code); const projected = Number(bin.projected_qty ?? 0)
           const label = item?.item_name || bin.item_code
           return <ResponsiveRow key={`${bin.warehouse}-${bin.item_code}`}>
-            <ResponsiveCell role="primary"><ProductCellContent name={label} code={bin.item_code} detail={item?.stock_uom || t('stockPage.noUom')} /></ResponsiveCell>
+            <ResponsiveCell role="primary"><ProductCellContent name={label} code={bin.item_code} detail={<>{item?.stock_uom || t('stockPage.noUom')}{item?.disabled ? ` · ${t('common.disabled')}` : ''}</>} /></ResponsiveCell>
             <ResponsiveCell label={t('stockPage.warehouseColumn')}>{bin.warehouse}</ResponsiveCell>
             <ResponsiveCell label={t('stockPage.stock')} align="end" role="emphasis">{number(bin.actual_qty)}</ResponsiveCell>
             <ResponsiveCell label={t('stockPage.reserved')} align="end">{number(bin.reserved_qty)}</ResponsiveCell>
             <ResponsiveCell label={t('stockPage.projected')} align="end">{projected < 0 ? <Badge tone="danger">{number(projected)}</Badge> : number(projected)}</ResponsiveCell>
             <ResponsiveCell label={t('stockPage.cost')} align="end">{money(bin.valuation_rate, bin.warehouse)}</ResponsiveCell>
             <ResponsiveCell label={t('stockPage.value')} align="end">{money(bin.stock_value, bin.warehouse)}</ResponsiveCell>
-            <ResponsiveCell role="actions"><ErpNextDocumentLink client={client} doctype="Item" name={bin.item_code} /><ButtonLink to={adjustPath(bin.item_code, bin.warehouse)} variant="secondary" size="compact" aria-label={t('stockPage.adjustProduct', { product: label })}>{t('stockPage.adjust')}</ButtonLink></ResponsiveCell>
+            <ResponsiveCell role="actions"><ErpNextDocumentLink client={client} doctype="Item" name={bin.item_code} />{!item?.disabled && <ButtonLink to={adjustPath(bin.item_code, bin.warehouse)} variant="secondary" size="compact" aria-label={t('stockPage.adjustProduct', { product: label })}>{t('stockPage.adjust')}</ButtonLink>}</ResponsiveCell>
           </ResponsiveRow>
         })}
       </ResponsiveTable> : <Empty className="stock-empty">

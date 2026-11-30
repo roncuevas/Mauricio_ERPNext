@@ -14,6 +14,18 @@ const variants = [
 const index = productFamilyIndex(variants)
 
 describe('product filters', () => {
+  it('defaults to active and preserves an explicit all-status choice in the URL', () => {
+    const params = new URLSearchParams()
+    expect(readProductFilters(params).status).toBe('active')
+    expect(countProductFilters(readProductFilters(params))).toBe(0)
+    writeProductFilters(params, { ...emptyProductFilters, status: '' })
+    expect(params.get('status')).toBe('all')
+    expect(readProductFilters(params).status).toBe('')
+    expect(filterProducts(catalog, readProductFilters(params), index, new Set()).map((entry) => entry.name)).toContain('O')
+    writeProductFilters(params, emptyProductFilters)
+    expect(params.has('status')).toBe(false)
+  })
+
   it('round-trips through the URL and ignores unknown values', () => {
     const params = new URLSearchParams('search=x&status=nope&type=variant')
     expect(readProductFilters(params)).toEqual({ ...emptyProductFilters, type: 'variant' })
@@ -28,9 +40,10 @@ describe('product filters', () => {
     expect(names({ brand: 'Nupec', status: 'active' })).toEqual(['T', 'T-1', 'T-2'])
     expect(names({ status: 'disabled' })).toEqual(['O'])
     expect(names({ type: 'template' })).toEqual(['T'])
-    expect(names({ type: 'variant' })).toEqual(['T-1', 'T-2', 'O'])
+    expect(names({ type: 'variant' })).toEqual(['T-1', 'T-2'])
+    expect(names({ type: 'variant', status: '' })).toEqual(['T-1', 'T-2', 'O'])
     expect(names({ type: 'single' })).toEqual(['S'])
-    expect(names({ noSalePrice: true }, salePriceCodes([{ name: 'p', item_code: 'T-1', selling: 1 }, { name: 'q', item_code: 'S', buying: 1 }]))).toEqual(['T', 'T-2', 'S', 'O'])
+    expect(names({ noSalePrice: true }, salePriceCodes([{ name: 'p', item_code: 'T-1', selling: 1 }, { name: 'q', item_code: 'S', buying: 1 }]))).toEqual(['T', 'T-2', 'S'])
   })
 })
 

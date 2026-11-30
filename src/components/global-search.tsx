@@ -44,15 +44,16 @@ export function GlobalSearch({ profileId, children }: { profileId: string; child
       const next: GlobalSearchEntry[] = []
       const text = (entry: Omit<GlobalSearchEntry, 'match'>): GlobalSearchEntry => ({ ...entry, match: textMatcher(entry.title, entry.detail) })
       const itemsByCode = new Map(items?.items.map((item) => [item.name, item]))
-      items?.items.forEach((item) => next.push({ id: `item-${item.name}`, title: item.item_name || item.name, detail: `${item.item_code || item.name} · ${t('globalSearch.products')}`, kind: 'product', href: `/items?search=${encodeURIComponent(search.trim() || item.item_name || item.name)}`, match: productMatcher(item) }))
+      items?.items.filter((item) => !item.disabled).forEach((item) => next.push({ id: `item-${item.name}`, title: item.item_name || item.name, detail: `${item.item_code || item.name} · ${t('globalSearch.products')}`, kind: 'product', href: `/items?search=${encodeURIComponent(search.trim() || item.item_name || item.name)}`, match: productMatcher(item) }))
       prices?.prices.forEach((price) => {
         const code = price.item_code || price.name
         const item = price.item_code ? itemsByCode.get(price.item_code) : undefined
+        if (item?.disabled) return
         const entry = { id: `price-${price.name}`, title: item?.item_name || code, detail: `${code} · ${price.price_list || t('globalSearch.price')} · ${t('globalSearch.prices')}`, kind: 'price' as const, href: `/prices/manage/${encodeURIComponent(code)}` }
         next.push(item ? { ...entry, match: productMatcher(item) } : text(entry))
       })
-      suppliers?.suppliers.forEach((supplier) => next.push(text({ id: `supplier-${supplier.name}`, title: supplier.supplier_name || supplier.name, detail: `${supplier.name} · ${t('globalSearch.suppliers')}`, kind: 'supplier', href: '/suppliers' })))
-      customers?.customers.forEach((customer) => next.push(text({ id: `customer-${customer.name}`, title: customer.customer_name || customer.name, detail: `${customer.name} · ${t('globalSearch.customers')}`, kind: 'customer', href: `/pos/ventas` })))
+      suppliers?.suppliers.filter((supplier) => !supplier.disabled).forEach((supplier) => next.push(text({ id: `supplier-${supplier.name}`, title: supplier.supplier_name || supplier.name, detail: `${supplier.name} · ${t('globalSearch.suppliers')}`, kind: 'supplier', href: '/suppliers' })))
+      customers?.customers.filter((customer) => !customer.disabled).forEach((customer) => next.push(text({ id: `customer-${customer.name}`, title: customer.customer_name || customer.name, detail: `${customer.name} · ${t('globalSearch.customers')}`, kind: 'customer', href: `/pos/ventas` })))
       orders?.buckets.flatMap((bucket) => bucket.salesOrders).forEach((order) => next.push(text({ id: `order-${order.name}`, title: order.name, detail: `${order.customer_name || order.customer || t('globalSearch.unknownCustomer')} · ${t('globalSearch.sales')}`, kind: 'order', href: `/pos/ventas/${encodeURIComponent(order.name)}/editar` })))
       setResults(next.filter((entry) => canVisitRoute(snapshot, entry.href.split('?')[0]) && (entry.kind !== 'customer' || can('Customer', 'read'))))
     })

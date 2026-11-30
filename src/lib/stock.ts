@@ -126,7 +126,7 @@ export async function saveAndSubmit(client: ErpNextClient, doctype: string, payl
 /** Keeps the Inventario list filters when moving to and from the reconciliation screen. */
 export function stockReturnQuery(params: URLSearchParams) {
   const query = new URLSearchParams()
-  for (const key of ['company', 'warehouse', 'search', 'page']) { const value = params.get(key); if (value) query.set(key, value) }
+  for (const key of ['company', 'warehouse', 'search', 'page', 'status']) { const value = params.get(key); if (value) query.set(key, value) }
   return query.toString()
 }
 

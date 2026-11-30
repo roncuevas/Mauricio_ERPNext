@@ -2,7 +2,7 @@ import type { CachedItem, ItemPrice, VariantItem } from './types'
 
 export type ProductKind = 'template' | 'variant' | 'single'
 export type ProductFilters = { group: string; brand: string; status: '' | 'active' | 'disabled'; type: '' | ProductKind; noSalePrice: boolean }
-export const emptyProductFilters: ProductFilters = { group: '', brand: '', status: '', type: '', noSalePrice: false }
+export const emptyProductFilters: ProductFilters = { group: '', brand: '', status: 'active', type: '', noSalePrice: false }
 
 const statuses = ['active', 'disabled'] as const
 const kinds = ['template', 'variant', 'single'] as const
@@ -14,7 +14,7 @@ export function readProductFilters(params: URLSearchParams): ProductFilters {
   return {
     group: params.get('group') ?? '',
     brand: params.get('brand') ?? '',
-    status: statuses.find((value) => value === status) ?? '',
+    status: status === 'all' ? '' : statuses.find((value) => value === status) ?? 'active',
     type: kinds.find((value) => value === type) ?? '',
     noSalePrice: params.get('noSalePrice') === '1',
   }
@@ -22,13 +22,14 @@ export function readProductFilters(params: URLSearchParams): ProductFilters {
 
 export function writeProductFilters(params: URLSearchParams, filters: ProductFilters) {
   for (const key of ['group', 'brand', 'status', 'type'] as const) {
-    if (filters[key]) params.set(key, filters[key]); else params.delete(key)
+    if (key === 'status') { if (filters.status === 'active') params.delete(key); else params.set(key, filters.status || 'all') }
+    else if (filters[key]) params.set(key, filters[key]); else params.delete(key)
   }
   if (filters.noSalePrice) params.set('noSalePrice', '1'); else params.delete('noSalePrice')
 }
 
 export function countProductFilters(filters: ProductFilters) {
-  return [filters.group, filters.brand, filters.status, filters.type, filters.noSalePrice].filter(Boolean).length
+  return [filters.group, filters.brand, filters.status !== 'active', filters.type, filters.noSalePrice].filter(Boolean).length
 }
 
 /**
