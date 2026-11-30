@@ -34,6 +34,20 @@ async function mockErpNext(page: Page, permission?: (doctype: string, action: st
   })
 }
 
+test('preserves the requested page while connecting for the first time', async ({ page }) => {
+  await mockErpNext(page)
+  await page.goto('/settings?tab=data')
+  const fields = page.getByRole('textbox')
+  await fields.nth(0).fill('E2E local')
+  await fields.nth(1).fill('https://erp.example.test')
+  await fields.nth(2).fill('e2e-key')
+  await fields.nth(3).fill('e2e-secret')
+  await fields.nth(4).fill('e2e-passphrase')
+  await page.getByRole('button', { name: 'Cifrar y conectar' }).click()
+  await expect(page).toHaveURL(/\/settings\?tab=data$/)
+  await expect(page.getByRole('heading', { name: 'Configuración', exact: true })).toBeVisible()
+})
+
 test('opens an individually shared item without granting the item list', async ({ page }) => {
   let shared = true
   await mockErpNext(page, (doctype, action, name) => doctype !== 'Item' || action !== 'read' || (shared && name === 'ITEM-001'))
