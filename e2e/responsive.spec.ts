@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
 async function mockErpNext(page: Page, permission?: (doctype: string, action: string, docname: string) => boolean | 'error', itemVisible: () => boolean = () => true) {
   await page.route('**/api/**', async (route) => {
@@ -121,6 +122,49 @@ async function refreshCatalog(page: Page) {
   }
   await page.getByRole('button', { name: 'Refrescar catálogo' }).click()
 }
+
+test('downloads a compact PDF from products, variants and prices using cached catalogs', async ({ page }, testInfo) => {
+  await mockErpNext(page)
+  await createConnection(page)
+  await page.goto('/items')
+  await refreshCatalog(page)
+
+  async function openMobileActions() {
+    const mobileActions = page.locator('details.mobile-actions')
+    if (await mobileActions.isVisible() && !(await mobileActions.evaluate((element) => (element as HTMLDetailsElement).open))) {
+      await mobileActions.locator('summary').click()
+      await expect(mobileActions).toHaveAttribute('open', '')
+    }
+  }
+
+  async function downloadCurrentCatalog() {
+    await openMobileActions()
+    await page.getByRole('button', { name: 'Exportar PDF' }).click()
+    await expect(page.getByText(/\d+ (?:fila incluida|filas incluidas|row included|rows included)/)).toBeVisible()
+    await expect(page.getByRole('checkbox', { name: 'Incluir imágenes guardadas' })).not.toBeChecked()
+    await expect(page.getByRole('checkbox', { name: 'Incluir productos deshabilitados' })).not.toBeChecked()
+    await page.screenshot({ path: `/private/tmp/mauricio-catalog-pdf-sheet-${testInfo.project.name}.png` })
+    const downloadPromise = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Descargar PDF' }).click()
+    const download = await downloadPromise
+    const path = await download.path()
+    expect(path).toBeTruthy()
+    const bytes = await readFile(path!)
+    expect(bytes.subarray(0, 5).toString()).toBe('%PDF-')
+    await expect(page.getByText('PDF descargado.', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Cancelar' }).click()
+  }
+
+  await downloadCurrentCatalog()
+  await page.goto('/variants')
+  await expect(page.getByRole('heading', { name: 'Variantes' })).toBeVisible()
+  await downloadCurrentCatalog()
+  await page.goto('/prices')
+  await expect(page.getByRole('heading', { name: 'Precios por producto' })).toBeVisible()
+  await openMobileActions()
+  await page.getByRole('button', { name: 'Refrescar precios' }).click()
+  await downloadCurrentCatalog()
+})
 
 test('shows active products by default and includes disabled products when requested', async ({ page }, testInfo) => {
   await mockErpNext(page)

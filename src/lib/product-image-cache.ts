@@ -49,6 +49,24 @@ export function readProductImage(profileId: string, itemName: string) {
   })
 }
 
+export function readProductImages(profileId: string, itemNames: string[]) {
+  if (!profileId.trim() || itemNames.length === 0) return Promise.resolve([] as ProductImageRecord[])
+  return transact<ProductImageRecord[]>('readonly', (store, resolve, reject) => {
+    const records: ProductImageRecord[] = []
+    let pending = itemNames.length
+    for (const itemName of itemNames) {
+      const request = store.get(imageId(profileId, itemName))
+      request.onsuccess = () => {
+        const stored = request.result as StoredImageRecord | undefined
+        if (stored) records.push(fromStored(stored))
+        pending -= 1
+        if (pending === 0) resolve(records)
+      }
+      request.onerror = () => reject(request.error)
+    }
+  })
+}
+
 export async function writeProductImage(record: Omit<ProductImageRecord, 'id' | 'updatedAt'>) {
   if (!record.profileId.trim() || !record.itemName.trim() || !record.url.trim() || !record.blob.size) throw new Error('La imagen requiere perfil, producto, URL y contenido.')
   const { blob, ...rest } = record
