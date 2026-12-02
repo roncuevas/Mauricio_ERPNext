@@ -614,6 +614,20 @@ export default interface Resources {
         "validFrom": "desde {{date}}",
         "validUntil": "hasta {{date}}"
       },
+      "duplicateCleanup": {
+        "action": "Eliminar {{count}} duplicados",
+        "deleting": "Eliminando precios…",
+        "progress": "Eliminando {{done}} de {{total}}…",
+        "confirmTitle": "¿Eliminar los precios duplicados?",
+        "confirmDescription": "Se eliminarán {{count}} registros duplicados de ERPNext. Se conservará al menos un precio por grupo ({{groups}} grupos; {{keep}} registros conservados). Los cambios no se pueden deshacer.",
+        "confirm": "Eliminar duplicados",
+        "refreshRequired": "Actualiza los productos y precios. La limpieza masiva requiere cachés vigentes.",
+        "changed": "Los precios duplicados cambiaron desde que se abrió la confirmación. Revisa la lista e inténtalo otra vez.",
+        "complete": "Se eliminaron {{deleted}} precios duplicados.",
+        "partial": "Se eliminaron {{deleted}} precios; {{failed}} fallaron: {{names}}{{more}}.",
+        "cacheWarning": "No se pudo actualizar la caché local; actualiza los catálogos.",
+        "error": "No se pudieron eliminar los precios duplicados."
+      },
       "outOfValidity": "{{count}} fuera de vigencia",
       "description": "Completa precios y variantes faltantes en el catálogo.",
       "editSalePrice": "Editar precio",

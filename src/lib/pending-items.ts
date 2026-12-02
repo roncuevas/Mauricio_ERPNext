@@ -13,6 +13,7 @@ export type PendingItem = {
 /** `purchaseCost` is the purchase price converted to the selling price's UOM. */
 export type LowMarginPrice = { item: VariantItem; selling: ItemPrice; purchase: ItemPrice; purchaseCost: number; marginPercentage: number }
 export type DuplicatePriceGroup = { item: VariantItem; kind: PendingPriceKind; prices: ItemPrice[]; outOfValidityCount: number }
+export type DuplicatePriceCleanupPlan = { remove: ItemPrice[]; keepCount: number; groupsProcessed: number; remainingGroups: DuplicatePriceGroup[] }
 export type OutdatedPriceReason = 'expired' | 'disabledItem' | 'itemEndOfLife' | 'disabledPriceList'
 export type OutdatedPriceGroup = { item: VariantItem; records: Array<{ price: ItemPrice; reasons: OutdatedPriceReason[] }> }
 export type PendingStockItem = { item: VariantItem; actualQty: number; projectedQty: number; safetyStock: number; status: 'out' | 'low' }
@@ -211,6 +212,55 @@ export function findDuplicatePrices(items: VariantItem[], prices: ItemPrice[], t
   }
   return [...groups.values()].filter((group) => group.prices.length > 1)
     .sort((left, right) => (left.item.item_name || left.item.name).localeCompare(right.item.item_name || right.item.name, 'es') || left.kind.localeCompare(right.kind))
+}
+
+function comparePriceRetention(left: ItemPrice, right: ItemPrice, today: string) {
+  const leftActive = activePrice(left, today)
+  const rightActive = activePrice(right, today)
+  if (leftActive !== rightActive) return leftActive ? -1 : 1
+
+  const leftFuture = Boolean(left.valid_from && left.valid_from > today)
+  const rightFuture = Boolean(right.valid_from && right.valid_from > today)
+  if (leftFuture !== rightFuture) return leftFuture ? -1 : 1
+  const byStartDate = (left.valid_from || '').localeCompare(right.valid_from || '')
+  if (byStartDate) return leftFuture ? byStartDate : -byStartDate
+
+  const byModified = (right.modified || '').localeCompare(left.modified || '')
+  return byModified || left.name.localeCompare(right.name)
+}
+
+/** Plans a safe cleanup: retain the current price, or the nearest future/latest historical one per group. */
+export function planDuplicatePriceCleanup(items: VariantItem[], prices: ItemPrice[], today = todayLocal()): DuplicatePriceCleanupPlan {
+  let remainingPrices = prices
+  const removedNames = new Set<string>()
+  const initialGroups = findDuplicatePrices(items, prices, today)
+  const groupsProcessed = initialGroups.length
+  const groupedNames = new Set(initialGroups.flatMap((group) => group.prices.map((price) => price.name)))
+
+  while (true) {
+    const groups = findDuplicatePrices(items, remainingPrices, today)
+    if (!groups.length) break
+
+    const keepNames = new Set(groups.map((group) => [...group.prices].sort((left, right) => comparePriceRetention(left, right, today))[0].name))
+    const groupedNames = new Set(groups.flatMap((group) => group.prices.map((price) => price.name)))
+    let namesToRemove = [...groupedNames].filter((name) => !keepNames.has(name))
+
+    // A document can belong to both buying and selling groups; make progress without deleting a whole group.
+    if (!namesToRemove.length) {
+      const firstGroup = groups[0]
+      namesToRemove = [[...firstGroup.prices].sort((left, right) => comparePriceRetention(left, right, today)).at(-1)?.name].filter((name): name is string => Boolean(name))
+    }
+
+    namesToRemove.forEach((name) => removedNames.add(name))
+    remainingPrices = remainingPrices.filter((price) => !removedNames.has(price.name))
+  }
+
+  return {
+    remove: prices.filter((price) => removedNames.has(price.name)),
+    keepCount: groupedNames.size - removedNames.size,
+    groupsProcessed,
+    remainingGroups: findDuplicatePrices(items, remainingPrices, today),
+  }
 }
 
 /** Lists Item Prices that are expired or attached to Items/Price Lists ERPNext marks unavailable. */

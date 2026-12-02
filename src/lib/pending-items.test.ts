@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findIncompleteCatalogItems, findMissingImageGroups, countMissingImages, missingImageRows, filterByInheritance, findOutdatedPrices, findPendingItems, findStockShortages, summarizePending } from './pending-items'
+import { findIncompleteCatalogItems, findMissingImageGroups, countMissingImages, missingImageRows, filterByInheritance, findOutdatedPrices, findPendingItems, findStockShortages, planDuplicatePriceCleanup, summarizePending } from './pending-items'
 import type { ItemPrice, PriceList, StockBin, VariantItem } from './types'
 
 const item = (name: string, fields: Partial<VariantItem> = {}): VariantItem => ({ name, ...fields })
@@ -59,6 +59,32 @@ describe('findPendingItems', () => {
 })
 
 describe('other pending checks', () => {
+  it('keeps the active duplicate, removes expired copies and reports the cleanup plan', () => {
+    const target = item('target')
+    const prices = [
+      price('target', 'Retail', 'selling', { name: 'current', price_list_rate: 100, valid_from: '2026-10-01', valid_upto: '2026-12-31' }),
+      price('target', 'Retail', 'selling', { name: 'expired-one', price_list_rate: 100, valid_upto: '2026-09-30' }),
+      price('target', 'Retail', 'selling', { name: 'expired-two', price_list_rate: 100, valid_from: '2026-09-01', valid_upto: '2026-09-30' }),
+    ]
+
+    expect(planDuplicatePriceCleanup([target], prices, '2026-12-02')).toMatchObject({
+      remove: [prices[1], prices[2]],
+      keepCount: 1,
+      groupsProcessed: 1,
+      remainingGroups: [],
+    })
+  })
+
+  it('keeps the nearest future record when a duplicate set has no active price', () => {
+    const target = item('target')
+    const prices = [
+      price('target', 'Retail', 'buying', { name: 'later', price_list_rate: 25, valid_from: '2027-02-01' }),
+      price('target', 'Retail', 'buying', { name: 'nearest', price_list_rate: 25, valid_from: '2027-01-10' }),
+    ]
+
+    expect(planDuplicatePriceCleanup([target], prices, '2026-12-02').remove).toEqual([prices[0]])
+  })
+
   it('finds expired prices and prices tied to disabled or end-of-life records', () => {
     const items = [
       item('expired'),

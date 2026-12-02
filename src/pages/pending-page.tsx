@@ -17,7 +17,7 @@ import { CatalogErrorNotice } from '../components/catalog-guidance'
 import { createErpNextClient } from '../lib/erpnext'
 import { catalogQueryOptions } from '../lib/catalog-query-options'
 import { queryKeys } from '../lib/query-keys'
-import { findIncompleteCatalogItems, familyTemplateNames, countMissingImages, countPending, PENDING_CATEGORIES, type PendingCategory, findLowMarginPrices, findDuplicatePrices, findOutdatedPrices, findMissingImageGroups, missingImageRows, MISSING_IMAGE_VIEWS, type MissingImageView, filterByInheritance, IMAGE_INHERITANCES, type ImageInheritance, findPendingItems, findStockShortages, type IncompleteCatalogItem, type PendingItem, type PendingPriceKind } from '../lib/pending-items'
+import { findIncompleteCatalogItems, familyTemplateNames, countMissingImages, countPending, PENDING_CATEGORIES, type PendingCategory, findLowMarginPrices, findDuplicatePrices, findOutdatedPrices, findMissingImageGroups, missingImageRows, MISSING_IMAGE_VIEWS, type MissingImageView, filterByInheritance, IMAGE_INHERITANCES, type ImageInheritance, findPendingItems, findStockShortages, planDuplicatePriceCleanup, type IncompleteCatalogItem, type PendingItem, type PendingPriceKind } from '../lib/pending-items'
 import { PENDING_PAGE_SIZES, readPendingPreferences, writePendingPreferences, type PendingPageSize } from '../lib/pending-preferences'
 import { paginate } from '../lib/pagination'
 import { ListPagination } from '../components/list-pagination'
@@ -32,7 +32,8 @@ import { readCachedPriceListSnapshot } from '../lib/cache-manager'
 import { cacheStatusLabel, getCacheStatus } from '../lib/cache-policy'
 import { usePermissions } from '../components/permissions-provider'
 import { useConfirmDialog } from '../components/confirm-dialog'
-import { deleteItemPriceCatalog } from '../lib/price-cache'
+import { deleteItemPriceCatalog, readItemPriceCatalog } from '../lib/price-cache'
+import { readVariantCatalogOrItems } from '../lib/variant-cache'
 import type { ItemCatalogCache, ItemPrice, ItemPriceCatalogCache, StockCache, VariantCatalogCache, VariantItem } from '../lib/types'
 
 type Client = ReturnType<typeof createErpNextClient>
@@ -63,6 +64,8 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
   const [refreshMessage, setRefreshMessage] = useState('')
   const [imageSaveMessage, setImageSaveMessage] = useState('')
   const [duplicateMessage, setDuplicateMessage] = useState('')
+  const [duplicateCleanupMessage, setDuplicateCleanupMessage] = useState('')
+  const [duplicateCleanupProgress, setDuplicateCleanupProgress] = useState('')
   const [outdatedMessage, setOutdatedMessage] = useState('')
   const [collapsedDuplicateItems, setCollapsedDuplicateItems] = useState<Set<string>>(() => new Set())
   const [collapsedOutdatedItems, setCollapsedOutdatedItems] = useState<Set<string>>(() => new Set())
@@ -143,6 +146,8 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
   const pending = useMemo(() => findPendingItems(items ?? [], prices.data?.prices ?? [], { buying: preferences.buyingPriceList, selling: preferences.sellingPriceList }), [preferences.buyingPriceList, preferences.sellingPriceList, prices.data?.prices, items])
   const lowMargins = useMemo(() => findLowMarginPrices(items ?? [], prices.data?.prices ?? [], { threshold: preferences.lowMarginThreshold, buyingPriceList: preferences.buyingPriceList }), [preferences.buyingPriceList, preferences.lowMarginThreshold, prices.data?.prices, items])
   const duplicatePrices = useMemo(() => findDuplicatePrices(items ?? [], prices.data?.prices ?? []), [prices.data?.prices, items])
+  const duplicateCleanupPlan = useMemo(() => planDuplicatePriceCleanup(items ?? [], prices.data?.prices ?? []), [items, prices.data?.prices])
+  const duplicateCleanupFresh = getCacheStatus('catalog', variants.data) === 'fresh' && getCacheStatus('prices', prices.data) === 'fresh'
   const outdatedPrices = useMemo(() => findOutdatedPrices(items ?? [], prices.data?.prices ?? [], priceLists.data?.data.lists ?? null), [items, priceLists.data?.data.lists, prices.data?.prices])
   const outdatedReasonsByPriceName = useMemo(() => new Map(outdatedPrices.flatMap(({ records }) => records.map(({ price, reasons }) => [price.name, reasons] as const))), [outdatedPrices])
   const deletePrice = useMutation({
@@ -167,6 +172,59 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
       if (context === 'duplicate') setDuplicateMessage(message)
       else setOutdatedMessage(message)
     },
+  })
+  const deleteDuplicatePrices = useMutation({
+    mutationFn: async (candidates: ItemPrice[]) => {
+      const [variantCache, priceCache] = await Promise.all([readVariantCatalogOrItems(profileId), readItemPriceCatalog(profileId)])
+      if (getCacheStatus('catalog', variantCache) !== 'fresh' || getCacheStatus('prices', priceCache) !== 'fresh' || !variantCache || !priceCache) {
+        throw new Error(t('pendingPage.duplicateCleanup.refreshRequired'))
+      }
+      const currentPlan = planDuplicatePriceCleanup(variantCache.items, priceCache.prices)
+      const expectedNames = [...candidates.map(({ name }) => name)].sort()
+      const currentNames = currentPlan.remove.map(({ name }) => name).sort()
+      if (expectedNames.length !== currentNames.length || expectedNames.some((name, index) => name !== currentNames[index])) {
+        throw new Error(t('pendingPage.duplicateCleanup.changed'))
+      }
+      for (const price of candidates) {
+        if (!(await client.hasPermission('Item Price', 'delete', price.name))) throw new Error(t('settings.permissions.deniedDescription'))
+      }
+
+      const deletedNames: string[] = []
+      const failed: Array<{ name: string; message: string }> = []
+      for (const [index, price] of candidates.entries()) {
+        setDuplicateCleanupProgress(t('pendingPage.duplicateCleanup.progress', { done: index + 1, total: candidates.length }))
+        try {
+          await client.deleteDocument('Item Price', price.name)
+          deletedNames.push(price.name)
+        } catch (error) {
+          failed.push({ name: price.name, message: error instanceof Error ? error.message : '' })
+        }
+      }
+
+      let cacheWriteFailed = false
+      if (deletedNames.length) {
+        try { await deleteItemPriceCatalog(profileId, deletedNames) } catch { cacheWriteFailed = true }
+      }
+      return { deletedNames, failed, cacheWriteFailed }
+    },
+    onSuccess: async ({ deletedNames, failed, cacheWriteFailed }) => {
+      const deletedSet = new Set(deletedNames)
+      queryClient.setQueryData<ItemPriceCatalogCache | null>(queryKeys.catalog.price(profileId), (cache) => cache ? { ...cache, locallyModified: deletedNames.length > 0 || cache.locallyModified, prices: cache.prices.filter((price) => !deletedSet.has(price.name)) } : cache)
+      const failedNames = failed.slice(0, 5).map(({ name }) => name).join(', ')
+      const moreFailed = Math.max(0, failed.length - 5)
+      let message = failed.length
+        ? t('pendingPage.duplicateCleanup.partial', { deleted: deletedNames.length, failed: failed.length, names: failedNames, more: moreFailed })
+        : t('pendingPage.duplicateCleanup.complete', { deleted: deletedNames.length })
+      if (cacheWriteFailed) message += ` ${t('pendingPage.duplicateCleanup.cacheWarning')}`
+      setDuplicateCleanupMessage(message)
+      setDuplicateCleanupProgress('')
+      if (deletedNames.length) await queryClient.invalidateQueries({ queryKey: queryKeys.catalog.price(profileId) })
+    },
+    onError: (error) => {
+      setDuplicateCleanupMessage(error instanceof Error ? error.message : t('pendingPage.duplicateCleanup.error'))
+      setDuplicateCleanupProgress('')
+    },
+    onSettled: () => setDuplicateCleanupProgress(''),
   })
   const itemTagsByName = useMemo(() => new Map((itemCatalog.data?.items ?? []).map((item) => [item.name, item.tags ?? []])), [itemCatalog.data?.items])
   const searchableItem = (item: VariantItem) => ({ ...item, tags: item.tags ?? itemTagsByName.get(item.name) })
@@ -272,10 +330,33 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
   }
 
   async function removePrice(price: ItemPrice, context: 'duplicate' | 'outdated') {
+    if (deleteDuplicatePrices.isPending) return
     if (!await confirm({ title: t(`pendingPage.${context}Actions.deleteTitle`), description: t(`pendingPage.${context}Actions.deleteDescription`, { name: price.name }), confirmLabel: t(`pendingPage.${context}Actions.delete`), tone: 'danger' })) return
     if (context === 'duplicate') setDuplicateMessage('')
     else setOutdatedMessage('')
     deletePrice.mutate({ price, context })
+  }
+
+  async function removeAllDuplicates() {
+    if (deleteDuplicatePrices.isPending || !duplicateCleanupPlan.remove.length) return
+    const candidates = duplicateCleanupPlan.remove
+    if (!duplicateCleanupFresh) {
+      setDuplicateCleanupMessage(t('pendingPage.duplicateCleanup.refreshRequired'))
+      return
+    }
+    const accepted = await confirm({
+      title: t('pendingPage.duplicateCleanup.confirmTitle'),
+      description: t('pendingPage.duplicateCleanup.confirmDescription', {
+        count: candidates.length,
+        groups: duplicateCleanupPlan.groupsProcessed,
+        keep: duplicateCleanupPlan.keepCount,
+      }),
+      confirmLabel: t('pendingPage.duplicateCleanup.confirm'),
+      tone: 'danger',
+    })
+    if (!accepted) return
+    setDuplicateCleanupMessage('')
+    deleteDuplicatePrices.mutate(candidates)
   }
 
   const priceListFor = (kind: PendingPriceKind) => kind === 'buying' ? preferences.buyingPriceList : preferences.sellingPriceList
@@ -311,6 +392,7 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
             <span>{activeTab === 'stock' && stock.data ? t('pendingPage.stockUpdated', { date: new Date(stock.data.updatedAt).toLocaleString(i18n.language) }) : t(`pendingPage.tabs.${activeTab}Description`, { list: preferences.buyingPriceList })}</span>
           </div>
           <div className="pending-toolbar-actions">
+            {activeTab === 'duplicates' && can('Item Price', 'delete') && duplicateCleanupPlan.remove.length > 0 && <Button type="button" variant="danger" onClick={() => void removeAllDuplicates()} disabled={deleteDuplicatePrices.isPending || deletePrice.isPending || !duplicateCleanupFresh}><Trash2 className="mr-2 size-4" aria-hidden="true" />{deleteDuplicatePrices.isPending ? t('pendingPage.duplicateCleanup.deleting') : t('pendingPage.duplicateCleanup.action', { count: duplicateCleanupPlan.remove.length })}</Button>}
             {activeTab === 'stock' && stock.data && leafWarehouses.length > 1 && <Select value={stockWarehouse || ALL_WAREHOUSES} onValueChange={(value) => updateParams({ warehouse: value === ALL_WAREHOUSES ? '' : value })}><SelectTrigger className="pending-select" aria-label={t('pendingPage.warehouse')}><SelectValue /></SelectTrigger><SelectContent><SelectItem value={ALL_WAREHOUSES}>{t('pendingPage.allWarehouses')}</SelectItem>{leafWarehouses.map((candidate) => <SelectItem key={candidate.name} value={candidate.name}>{candidate.warehouse_name || candidate.name}</SelectItem>)}</SelectContent></Select>}
             {activeTab === 'images' && variants.data && !imagesReady && <Button type="button" variant="secondary" onClick={() => imagesRefresh.mutate()} disabled={imagesRefresh.isPending || refresh.isPending}><RefreshCw className={`mr-2 size-4${imagesRefresh.isPending ? ' animate-spin' : ''}`} aria-hidden="true" />{imagesRefresh.isPending ? t('pendingPage.images.refreshing') : t('pendingPage.images.refresh')}</Button>}
             {activeTab === 'stock' && <Button type="button" variant="secondary" onClick={() => stockRefresh.mutate()} disabled={stockRefresh.isPending}><RefreshCw className={`mr-2 size-4${stockRefresh.isPending ? ' animate-spin' : ''}`} aria-hidden="true" />{stockRefresh.isPending ? t('pendingPage.stockRefreshing') : t('pendingPage.stockRefresh')}</Button>}
@@ -332,7 +414,7 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
         }) : empty('prices', t('pendingPage.viewCatalog'))}</TabsContent>
         <TabsContent value="templates">{filteredTemplates.length ? list(pageOf(filteredTemplates), (row) => row.item.name, ({ item }) => <PendingRow client={client} item={item} tags={<Badge tone="warning">{t('pendingPage.noVariants')}</Badge>}><ButtonLink variant="secondary" size="compact" to={`/variants/new?template=${encodeURIComponent(item.name)}`}>{t('pendingPage.addVariant')}</ButtonLink></PendingRow>) : empty('templates')}</TabsContent>
         <TabsContent value="margin">{filteredMargins.length ? list(pageOf(filteredMargins), (row) => row.selling.name, ({ item, selling, purchase, purchaseCost, marginPercentage }) => <PendingRow client={client} item={item} meta={`${selling.price_list || t('pendingPage.unknownPriceList')} · ${selling.uom || item.stock_uom || '—'}`} tags={<><Badge tone={marginPercentage < 0 ? 'danger' : 'warning'}>{t('pendingPage.marginValue', { value: marginPercentage.toFixed(1) })}</Badge><span className="pending-figure">{t('pendingPage.sellingPrice')} {formatPrice(selling)}</span><span className="pending-figure">{t('pendingPage.cost')} {formatPrice(purchase, purchaseCost)}</span></>}><ErpNextDocumentLink client={client} doctype="Item Price" name={selling.name} /><ErpNextDocumentLink client={client} doctype="Item Price" name={purchase?.name} /><ButtonLink variant="secondary" size="compact" to={priceManagementUrl(item.name, selling, 'selling', selling.price_list || preferences.sellingPriceList, returnTo)}>{t('pendingPage.editSalePrice')}</ButtonLink></PendingRow>) : empty('margin')}</TabsContent>
-        <TabsContent value="duplicates">{duplicateMessage && <Alert className="notice-info" role="status"><AlertDescription>{duplicateMessage}</AlertDescription></Alert>}{filteredDuplicates.length ? list(pageOf(filteredDuplicates), (row) => row.item.name, ({ item, groups }) => {
+        <TabsContent value="duplicates">{duplicateMessage && <Alert className="notice-info" role="status"><AlertDescription>{duplicateMessage}</AlertDescription></Alert>}{duplicateCleanupMessage && <Alert className={deleteDuplicatePrices.isError ? 'notice-warning' : 'notice-info'} role="status"><AlertDescription>{duplicateCleanupMessage}</AlertDescription></Alert>}{duplicateCleanupProgress && <p className="pending-refresh-message" role="status" aria-live="polite">{duplicateCleanupProgress}</p>}{!duplicateCleanupFresh && duplicateCleanupPlan.remove.length > 0 && <Alert className="notice-warning" role="status"><AlertDescription>{t('pendingPage.duplicateCleanup.refreshRequired')}</AlertDescription></Alert>}{filteredDuplicates.length ? list(pageOf(filteredDuplicates), (row) => row.item.name, ({ item, groups }) => {
           const name = item.item_name || item.name
           const expanded = !collapsedDuplicateItems.has(item.name)
           const recordCount = groups.reduce((count, group) => count + group.prices.length, 0)
@@ -351,7 +433,7 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
                 {duplicateRecords.map((record) => <div className="pending-duplicate-record" key={record.name}>
                   <div className="pending-item-main"><strong>{formatPrice(record)}</strong><p>{record.name}{record.valid_from ? ` · ${t('pendingPage.duplicateActions.validFrom', { date: record.valid_from })}` : ''}{record.valid_upto ? ` · ${t('pendingPage.duplicateActions.validUntil', { date: record.valid_upto })}` : ''}{record.supplier ? ` · ${record.supplier}` : ''}{record.customer ? ` · ${record.customer}` : ''}</p></div>
                   {outdatedReasonsByPriceName.has(record.name) && <div className="pending-item-tags">{outdatedReasonsByPriceName.get(record.name)?.map((reason) => <Badge key={reason} tone={reason === 'expired' ? 'danger' : 'warning'}>{t(`pendingPage.outdatedReasons.${reason}`)}</Badge>)}</div>}
-                  <div className="pending-item-actions"><ErpNextDocumentLink client={client} doctype="Item Price" name={record.name} />{can('Item Price', 'write') && <ButtonLink variant="secondary" size="compact" to={priceManagementUrl(item.name, record, kind, record.price_list || priceListFor(kind), returnTo)} aria-label={t('pendingPage.duplicateActions.editRecord', { name: record.name })}><Pencil className="mr-1 size-3.5" aria-hidden="true" />{t('pendingPage.duplicateActions.edit')}</ButtonLink>}{can('Item Price', 'delete') && <IconButton type="button" variant="danger" size="compact" label={t('pendingPage.duplicateActions.deleteRecord', { name: record.name })} icon={<Trash2 aria-hidden="true" />} disabled={deletePrice.isPending} onClick={() => void removePrice(record, 'duplicate')} />}</div>
+                  <div className="pending-item-actions"><ErpNextDocumentLink client={client} doctype="Item Price" name={record.name} />{can('Item Price', 'write') && <ButtonLink variant="secondary" size="compact" to={priceManagementUrl(item.name, record, kind, record.price_list || priceListFor(kind), returnTo)} aria-label={t('pendingPage.duplicateActions.editRecord', { name: record.name })}><Pencil className="mr-1 size-3.5" aria-hidden="true" />{t('pendingPage.duplicateActions.edit')}</ButtonLink>}{can('Item Price', 'delete') && <IconButton type="button" variant="danger" size="compact" label={t('pendingPage.duplicateActions.deleteRecord', { name: record.name })} icon={<Trash2 aria-hidden="true" />} disabled={deletePrice.isPending || deleteDuplicatePrices.isPending} onClick={() => void removePrice(record, 'duplicate')} />}</div>
                 </div>)}
               </section>
             })}</div>}

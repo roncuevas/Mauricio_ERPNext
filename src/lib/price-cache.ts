@@ -16,8 +16,9 @@ export async function patchItemPriceCatalog(profileId: string, price: ItemPrice)
   return writeItemPriceCatalog({ ...cache, locallyModified: true, prices: [...cache.prices.filter((candidate) => candidate.name !== price.name), price] })
 }
 
-export async function deleteItemPriceCatalog(profileId: string, priceName: string) {
+export async function deleteItemPriceCatalog(profileId: string, priceName: string | string[]) {
   const cache = await readItemPriceCatalog(profileId)
   if (!cache) return null
-  return writeItemPriceCatalog({ ...cache, locallyModified: true, prices: cache.prices.filter((candidate) => candidate.name !== priceName) })
+  const names = new Set(Array.isArray(priceName) ? priceName : [priceName])
+  return writeItemPriceCatalog({ ...cache, locallyModified: true, prices: cache.prices.filter((candidate) => !names.has(candidate.name)) })
 }
