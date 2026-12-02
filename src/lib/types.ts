@@ -70,6 +70,7 @@ export type CachedItem = {
   attributes?: VariantAttribute[]
   uoms?: ItemUom[]
   disabled?: number | boolean
+  end_of_life?: string
   modified?: string
   [key: string]: unknown
 }
@@ -162,6 +163,7 @@ export type VariantItem = {
   variant_of?: string
   has_variants?: number | boolean
   disabled?: number | boolean
+  end_of_life?: string
   is_stock_item?: number | boolean
   is_sales_item?: number | boolean
   is_purchase_item?: number | boolean

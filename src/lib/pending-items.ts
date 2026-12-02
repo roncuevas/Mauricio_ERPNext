@@ -1,4 +1,4 @@
-import type { ItemPrice, StockBin, VariantItem, Warehouse } from './types'
+import type { ItemPrice, PriceList, StockBin, VariantItem, Warehouse } from './types'
 
 export type PendingPriceKind = 'buying' | 'selling'
 export type PendingItem = {
@@ -12,6 +12,9 @@ export type PendingItem = {
 
 /** `purchaseCost` is the purchase price converted to the selling price's UOM. */
 export type LowMarginPrice = { item: VariantItem; selling: ItemPrice; purchase: ItemPrice; purchaseCost: number; marginPercentage: number }
+export type DuplicatePriceGroup = { item: VariantItem; kind: PendingPriceKind; prices: ItemPrice[]; outOfValidityCount: number }
+export type OutdatedPriceReason = 'expired' | 'disabledItem' | 'itemEndOfLife' | 'disabledPriceList'
+export type OutdatedPriceGroup = { item: VariantItem; records: Array<{ price: ItemPrice; reasons: OutdatedPriceReason[] }> }
 export type PendingStockItem = { item: VariantItem; actualQty: number; projectedQty: number; safetyStock: number; status: 'out' | 'low' }
 export type IncompleteCatalogField = 'item_group' | 'stock_uom' | 'brand'
 /** `missingFields` are required; `optionalFields` (brand) are a low-priority note. */
@@ -189,6 +192,49 @@ export function findPendingItems(items: VariantItem[], prices: ItemPrice[], list
   return pending.sort((left, right) => Number(!left.missingPrices.length) - Number(!right.missingPrices.length))
 }
 
+/** Exact duplicate Item Price documents; historical/future dates are included, but distinct party scopes stay separate. */
+export function findDuplicatePrices(items: VariantItem[], prices: ItemPrice[], today = todayLocal()): DuplicatePriceGroup[] {
+  const itemsByName = new Map(items.filter((item) => notDisabled(item.disabled)).map((item) => [item.name, item]))
+  const groups = new Map<string, DuplicatePriceGroup>()
+  for (const price of prices) {
+    const item = itemsByName.get(price.item_code || '')
+    const rate = Number(price.price_list_rate)
+    if (!item || !price.price_list?.trim() || !Number.isFinite(rate)) continue
+    for (const kind of ['buying', 'selling'] as const) {
+      if (!isFlagSet(price[kind])) continue
+      const key = JSON.stringify([item.name, price.price_list, kind, rate, price.currency || 'MXN', price.uom || item.stock_uom || '', price.customer || '', price.supplier || '', price.batch_no || '', price.packing_unit ?? null])
+      const group = groups.get(key) ?? { item, kind, prices: [], outOfValidityCount: 0 }
+      group.prices.push(price)
+      if (!activePrice(price, today)) group.outOfValidityCount++
+      groups.set(key, group)
+    }
+  }
+  return [...groups.values()].filter((group) => group.prices.length > 1)
+    .sort((left, right) => (left.item.item_name || left.item.name).localeCompare(right.item.item_name || right.item.name, 'es') || left.kind.localeCompare(right.kind))
+}
+
+/** Lists Item Prices that are expired or attached to Items/Price Lists ERPNext marks unavailable. */
+export function findOutdatedPrices(items: VariantItem[], prices: ItemPrice[], priceLists: PriceList[] | null, today = todayLocal()): OutdatedPriceGroup[] {
+  const itemsByName = new Map(items.map((item) => [item.name, item]))
+  const priceListsByName = new Map((priceLists ?? []).map((list) => [list.name, list]))
+  const grouped = new Map<string, OutdatedPriceGroup>()
+  for (const price of prices) {
+    const item = itemsByName.get(price.item_code || '')
+    if (!item) continue
+    const reasons: OutdatedPriceReason[] = []
+    if (price.valid_upto && price.valid_upto < today) reasons.push('expired')
+    if (isFlagSet(item.disabled)) reasons.push('disabledItem')
+    if (item.end_of_life && item.end_of_life < today) reasons.push('itemEndOfLife')
+    const priceList = priceListsByName.get(price.price_list || '')
+    if (priceList && (priceList.enabled === false || priceList.enabled === 0 || String(priceList.enabled) === '0')) reasons.push('disabledPriceList')
+    if (!reasons.length) continue
+    const group = grouped.get(item.name) ?? { item, records: [] }
+    group.records.push({ price, reasons })
+    grouped.set(item.name, group)
+  }
+  return [...grouped.values()].sort((left, right) => (left.item.item_name || left.item.name).localeCompare(right.item.item_name || right.item.name, 'es'))
+}
+
 /** Units of the stock UOM in one `uom`; `undefined` when the item has no conversion for it. */
 function stockFactor(item: VariantItem, uom: string | undefined) {
   if (!uom || uom === item.stock_uom) return 1
@@ -230,18 +276,20 @@ export function findLowMarginPrices(items: VariantItem[], prices: ItemPrice[], o
   return lowMargin.sort((left, right) => left.marginPercentage - right.marginPercentage || (left.item.item_name || left.item.name).localeCompare(right.item.item_name || right.item.name))
 }
 
-export type PendingCategory = 'prices' | 'templates' | 'margin' | 'images' | 'stock' | 'data'
-export const PENDING_CATEGORIES: PendingCategory[] = ['prices', 'templates', 'margin', 'images', 'stock', 'data']
+export type PendingCategory = 'prices' | 'templates' | 'margin' | 'duplicates' | 'outdated' | 'images' | 'stock' | 'data'
+export const PENDING_CATEGORIES: PendingCategory[] = ['prices', 'templates', 'margin', 'duplicates', 'outdated', 'images', 'stock', 'data']
 
 /**
  * How many items each pending category holds. Inherited prices and a missing brand are listed but do not count;
  * a category whose source is not downloaded (images before the image field, stock before the inventory) is `null`.
  */
-export function countPending({ pending, lowMargins, imageGroups, stockShortages, incompleteItems }: { pending: PendingItem[]; lowMargins: LowMarginPrice[]; imageGroups: MissingImageGroup[] | null; stockShortages: PendingStockItem[] | null; incompleteItems: IncompleteCatalogItem[] }): Record<PendingCategory, number | null> {
+export function countPending({ pending, lowMargins, duplicatePrices = [], outdatedPrices = [], imageGroups, stockShortages, incompleteItems }: { pending: PendingItem[]; lowMargins: LowMarginPrice[]; duplicatePrices?: DuplicatePriceGroup[]; outdatedPrices?: OutdatedPriceGroup[]; imageGroups: MissingImageGroup[] | null; stockShortages: PendingStockItem[] | null; incompleteItems: IncompleteCatalogItem[] }): Record<PendingCategory, number | null> {
   return {
     prices: pending.filter((row) => row.kind !== 'template' && row.missingPrices.length > 0).length,
     templates: pending.filter((row) => row.kind === 'template').length,
     margin: lowMargins.length,
+    duplicates: new Set(duplicatePrices.map((group) => group.item.name)).size,
+    outdated: new Set(outdatedPrices.map((group) => group.item.name)).size,
     images: imageGroups ? countMissingImages(imageGroups) : null,
     stock: stockShortages ? stockShortages.length : null,
     data: incompleteItems.filter((row) => row.missingFields.length > 0).length,
@@ -253,6 +301,7 @@ export function summarizePending({ items, prices, stock, imagesReady, preference
   return countPending({
     pending: findPendingItems(items, prices, { buying: preferences.buyingPriceList, selling: preferences.sellingPriceList }, today),
     lowMargins: findLowMarginPrices(items, prices, { threshold: preferences.lowMarginThreshold, buyingPriceList: preferences.buyingPriceList }, today),
+    duplicatePrices: findDuplicatePrices(items, prices, today),
     imageGroups: imagesReady ? findMissingImageGroups(items) : null,
     stockShortages: stock ? findStockShortages(items, stock.bins, stock.warehouses) : null,
     incompleteItems: findIncompleteCatalogItems(items),

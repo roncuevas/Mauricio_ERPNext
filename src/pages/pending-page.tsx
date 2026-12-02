@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { ChevronDown, ChevronsDownUp, ChevronsUpDown, CircleAlert, ExternalLink, ImageOff, RefreshCw } from 'lucide-react'
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, CircleAlert, ExternalLink, ImageOff, Pencil, RefreshCw, Trash2 } from 'lucide-react'
 import { Alert, AlertDescription, Badge, Button, ButtonLink, IconButton, PageHeader, SearchButton, SearchInput, Spinner } from '../components/ui'
 import { TooltipProvider, WithTooltip } from '../components/ui/tooltip'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../components/ui/tabs'
@@ -17,7 +17,7 @@ import { CatalogErrorNotice } from '../components/catalog-guidance'
 import { createErpNextClient } from '../lib/erpnext'
 import { catalogQueryOptions } from '../lib/catalog-query-options'
 import { queryKeys } from '../lib/query-keys'
-import { findIncompleteCatalogItems, familyTemplateNames, countMissingImages, countPending, PENDING_CATEGORIES, type PendingCategory, findLowMarginPrices, findMissingImageGroups, missingImageRows, MISSING_IMAGE_VIEWS, type MissingImageView, filterByInheritance, IMAGE_INHERITANCES, type ImageInheritance, findPendingItems, findStockShortages, type IncompleteCatalogItem, type PendingItem, type PendingPriceKind } from '../lib/pending-items'
+import { findIncompleteCatalogItems, familyTemplateNames, countMissingImages, countPending, PENDING_CATEGORIES, type PendingCategory, findLowMarginPrices, findDuplicatePrices, findOutdatedPrices, findMissingImageGroups, missingImageRows, MISSING_IMAGE_VIEWS, type MissingImageView, filterByInheritance, IMAGE_INHERITANCES, type ImageInheritance, findPendingItems, findStockShortages, type IncompleteCatalogItem, type PendingItem, type PendingPriceKind } from '../lib/pending-items'
 import { PENDING_PAGE_SIZES, readPendingPreferences, writePendingPreferences, type PendingPageSize } from '../lib/pending-preferences'
 import { paginate } from '../lib/pagination'
 import { ListPagination } from '../components/list-pagination'
@@ -28,7 +28,12 @@ import { patchItemCatalog } from '../lib/item-cache'
 import { patchVariantCatalog } from '../lib/variant-cache'
 import { readStockCache } from '../lib/stock-cache'
 import { refreshItemImages } from '../lib/product-image-sync'
-import type { ItemCatalogCache, ItemPrice, StockCache, VariantCatalogCache, VariantItem } from '../lib/types'
+import { readCachedPriceListSnapshot } from '../lib/cache-manager'
+import { cacheStatusLabel, getCacheStatus } from '../lib/cache-policy'
+import { usePermissions } from '../components/permissions-provider'
+import { useConfirmDialog } from '../components/confirm-dialog'
+import { deleteItemPriceCatalog } from '../lib/price-cache'
+import type { ItemCatalogCache, ItemPrice, ItemPriceCatalogCache, StockCache, VariantCatalogCache, VariantItem } from '../lib/types'
 
 type Client = ReturnType<typeof createErpNextClient>
 type PendingTab = PendingCategory
@@ -45,6 +50,8 @@ function priceManagementUrl(itemCode: string, price: ItemPrice | undefined, kind
 export function PendingPage({ client, profileId }: { client: Client; profileId: string }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
+  const { can } = usePermissions()
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const requestedTab = searchParams.get('tab') as PendingTab | null
@@ -55,6 +62,10 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
   const [imageItem, setImageItem] = useState<VariantItem | null>(null)
   const [refreshMessage, setRefreshMessage] = useState('')
   const [imageSaveMessage, setImageSaveMessage] = useState('')
+  const [duplicateMessage, setDuplicateMessage] = useState('')
+  const [outdatedMessage, setOutdatedMessage] = useState('')
+  const [collapsedDuplicateItems, setCollapsedDuplicateItems] = useState<Set<string>>(() => new Set())
+  const [collapsedOutdatedItems, setCollapsedOutdatedItems] = useState<Set<string>>(() => new Set())
   const [stockRefreshMessage, setStockRefreshMessage] = useState('')
   const preferences = readPendingPreferences(profileId)
   const [pageSize, setPageSize] = useState<PendingPageSize>(preferences.pageSize)
@@ -62,6 +73,7 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
   const variants = useQuery(catalogQueryOptions.variant(profileId))
   const prices = useQuery(catalogQueryOptions.price(profileId))
   const itemCatalog = useQuery(catalogQueryOptions.item(profileId))
+  const priceLists = useQuery({ queryKey: queryKeys.catalog.priceListCache(profileId), queryFn: () => readCachedPriceListSnapshot(profileId), staleTime: Infinity })
   const stock = useQuery({ queryKey: queryKeys.catalog.stock(profileId), queryFn: () => readStockCache(profileId), staleTime: Infinity })
 
   function updateParams(changes: Record<string, string>) {
@@ -86,6 +98,7 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.catalog.variant(profileId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.catalog.price(profileId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.catalog.priceListCache(profileId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.prices.lists(profileId) }),
       ])
       setRefreshMessage(t('pendingPage.refreshComplete'))
@@ -94,6 +107,7 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.catalog.variant(profileId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.catalog.price(profileId) }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.catalog.priceListCache(profileId) }),
         queryClient.invalidateQueries({ queryKey: queryKeys.prices.lists(profileId) }),
       ])
       setRefreshMessage('')
@@ -128,6 +142,32 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
   const items = variants.data?.items
   const pending = useMemo(() => findPendingItems(items ?? [], prices.data?.prices ?? [], { buying: preferences.buyingPriceList, selling: preferences.sellingPriceList }), [preferences.buyingPriceList, preferences.sellingPriceList, prices.data?.prices, items])
   const lowMargins = useMemo(() => findLowMarginPrices(items ?? [], prices.data?.prices ?? [], { threshold: preferences.lowMarginThreshold, buyingPriceList: preferences.buyingPriceList }), [preferences.buyingPriceList, preferences.lowMarginThreshold, prices.data?.prices, items])
+  const duplicatePrices = useMemo(() => findDuplicatePrices(items ?? [], prices.data?.prices ?? []), [prices.data?.prices, items])
+  const outdatedPrices = useMemo(() => findOutdatedPrices(items ?? [], prices.data?.prices ?? [], priceLists.data?.data.lists ?? null), [items, priceLists.data?.data.lists, prices.data?.prices])
+  const outdatedReasonsByPriceName = useMemo(() => new Map(outdatedPrices.flatMap(({ records }) => records.map(({ price, reasons }) => [price.name, reasons] as const))), [outdatedPrices])
+  const deletePrice = useMutation({
+    mutationFn: async ({ price, context }: { price: ItemPrice; context: 'duplicate' | 'outdated' }) => {
+      if (!(await client.hasPermission('Item Price', 'delete', price.name))) throw new Error(t('settings.permissions.deniedDescription'))
+      await client.deleteDocument('Item Price', price.name)
+      let cacheWriteFailed = false
+      try { await deleteItemPriceCatalog(profileId, price.name) } catch { cacheWriteFailed = true }
+      return { priceName: price.name, cacheWriteFailed, context }
+    },
+    onSuccess: async ({ priceName, cacheWriteFailed, context }) => {
+      queryClient.setQueryData<ItemPriceCatalogCache | null>(queryKeys.catalog.price(profileId), (cache) => cache ? { ...cache, locallyModified: true, prices: cache.prices.filter((candidate) => candidate.name !== priceName) } : cache)
+      const message = context === 'duplicate'
+        ? t(cacheWriteFailed ? 'pendingPage.duplicateActions.deletedCacheWarning' : 'pendingPage.duplicateActions.deleted')
+        : t(cacheWriteFailed ? 'pendingPage.outdatedActions.deletedCacheWarning' : 'pendingPage.outdatedActions.deleted')
+      if (context === 'duplicate') setDuplicateMessage(message)
+      else setOutdatedMessage(message)
+      await queryClient.invalidateQueries({ queryKey: queryKeys.catalog.price(profileId) })
+    },
+    onError: (error, { context }) => {
+      const message = error instanceof Error ? error.message : context === 'duplicate' ? t('pendingPage.duplicateActions.deleteError') : t('pendingPage.outdatedActions.deleteError')
+      if (context === 'duplicate') setDuplicateMessage(message)
+      else setOutdatedMessage(message)
+    },
+  })
   const itemTagsByName = useMemo(() => new Map((itemCatalog.data?.items ?? []).map((item) => [item.name, item.tags ?? []])), [itemCatalog.data?.items])
   const searchableItem = (item: VariantItem) => ({ ...item, tags: item.tags ?? itemTagsByName.get(item.name) })
   const priceRows = pending.filter(({ kind }) => kind !== 'template')
@@ -143,6 +183,22 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
   const filteredPrices = rankProductSearch(shownPriceRows, search, ({ item }) => searchableItem(item))
   const filteredTemplates = rankProductSearch(templateRows, search, ({ item }) => searchableItem(item))
   const filteredMargins = rankProductSearch(lowMargins, search, ({ item }) => searchableItem(item))
+  const duplicateProducts = useMemo(() => {
+    const products = new Map<string, { item: VariantItem; groups: typeof duplicatePrices }>()
+    for (const group of duplicatePrices) {
+      const product = products.get(group.item.name) ?? { item: group.item, groups: [] }
+      product.groups.push(group)
+      products.set(group.item.name, product)
+    }
+    return [...products.values()]
+  }, [duplicatePrices])
+  const filteredDuplicates = rankProductSearch(duplicateProducts, search, ({ item }) => searchableItem(item))
+  const filteredOutdatedPrices = rankProductSearch(outdatedPrices, search, ({ item }) => searchableItem(item))
+  const outdatedCacheSources = [
+    { name: t('pendingPage.outdatedCacheSources.variants'), status: getCacheStatus('catalog', variants.data) },
+    { name: t('pendingPage.outdatedCacheSources.prices'), status: getCacheStatus('prices', prices.data) },
+    { name: t('pendingPage.outdatedCacheSources.priceLists'), status: getCacheStatus('prices', priceLists.data) },
+  ].filter((source) => source.status !== 'fresh')
   const leafWarehouses = useMemo(() => (stock.data?.warehouses ?? []).filter((candidate) => !candidate.disabled && !candidate.is_group), [stock.data?.warehouses])
   const stockWarehouse = leafWarehouses.some((candidate) => candidate.name === warehouse) ? warehouse : ''
   // For a shortage in one warehouse, the active warehouse holding the most stock of that item is the transfer source.
@@ -182,8 +238,8 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
   const formatQuantity = (quantity: number) => new Intl.NumberFormat(i18n.language, { maximumFractionDigits: 2 }).format(quantity)
   const isUrgentPrice = (row: PendingItem) => row.missingPrices.length > 0
   const isUrgentData = (row: IncompleteCatalogItem) => row.missingFields.length > 0
-  const tabCounts = countPending({ pending, lowMargins, imageGroups: imagesReady ? allImageGroups : null, stockShortages: stock.data ? stockShortages : null, incompleteItems })
-  const visible = { prices: filteredPrices, templates: filteredTemplates, margin: filteredMargins, images: imagesReady ? (imageView === 'tree' ? filteredImageGroups : filteredImageRows) : [], stock: filteredStockShortages, data: filteredIncompleteItems }[activeTab]
+  const tabCounts = countPending({ pending, lowMargins, duplicatePrices, outdatedPrices, imageGroups: imagesReady ? allImageGroups : null, stockShortages: stock.data ? stockShortages : null, incompleteItems })
+  const visible = { prices: filteredPrices, templates: filteredTemplates, margin: filteredMargins, duplicates: filteredDuplicates, outdated: filteredOutdatedPrices, images: imagesReady ? (imageView === 'tree' ? filteredImageGroups : filteredImageRows) : [], stock: filteredStockShortages, data: filteredIncompleteItems }[activeTab]
   const paged = paginate<unknown>(visible, requestedPage, pageSize)
   const pageOf = <T,>(rows: T[]) => paginate(rows, requestedPage, pageSize).rows
   function changePage(page: number) {
@@ -215,12 +271,19 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
     setImageSaveMessage(cacheFailed ? t('pendingPage.imageSavedCacheWarning') : t('pendingPage.imageSaved'))
   }
 
+  async function removePrice(price: ItemPrice, context: 'duplicate' | 'outdated') {
+    if (!await confirm({ title: t(`pendingPage.${context}Actions.deleteTitle`), description: t(`pendingPage.${context}Actions.deleteDescription`, { name: price.name }), confirmLabel: t(`pendingPage.${context}Actions.delete`), tone: 'danger' })) return
+    if (context === 'duplicate') setDuplicateMessage('')
+    else setOutdatedMessage('')
+    deletePrice.mutate({ price, context })
+  }
+
   const priceListFor = (kind: PendingPriceKind) => kind === 'buying' ? preferences.buyingPriceList : preferences.sellingPriceList
   // An inheritance filter with nothing to fill does not mean every item has an image.
   const inheritanceEmpty = !search && Boolean(inheritance)
-  const empty = (key: 'prices' | 'templates' | 'margin' | 'images' | 'stock' | 'data', linkLabel?: string) => key === 'images' && inheritanceEmpty
+  const empty = (key: 'prices' | 'templates' | 'margin' | 'duplicates' | 'outdated' | 'images' | 'stock' | 'data', linkLabel?: string) => key === 'images' && inheritanceEmpty
     ? <PendingEmpty search={search} title={t('pendingPage.imageInheritance.empty')} description={t('pendingPage.imageInheritance.emptyDescription')} linkLabel={linkLabel} />
-    : <PendingEmpty search={search} title={search ? t('pendingPage.noSearchResults') : t(`pendingPage.${key}Clear`)} description={search ? t('pendingPage.noSearchDescription') : t(`pendingPage.${key}ClearDescription`)} linkLabel={linkLabel} />
+    : <PendingEmpty search={search} title={search ? t('pendingPage.noSearchResults') : t(`pendingPage.${key === 'duplicates' ? 'duplicate' : key}Clear`)} description={search ? t('pendingPage.noSearchDescription') : t(`pendingPage.${key === 'duplicates' ? 'duplicate' : key}ClearDescription`)} linkLabel={linkLabel} />
   const list = <T,>(rows: T[], getKey: (row: T) => string, render: (row: T) => ReactNode) => <div role="list"><VirtualizedCollection className="pending-list" items={rows} getKey={getKey} estimateSize={72} renderItem={render} /></div>
 
   return <section className="pending-workspace">
@@ -269,6 +332,54 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
         }) : empty('prices', t('pendingPage.viewCatalog'))}</TabsContent>
         <TabsContent value="templates">{filteredTemplates.length ? list(pageOf(filteredTemplates), (row) => row.item.name, ({ item }) => <PendingRow client={client} item={item} tags={<Badge tone="warning">{t('pendingPage.noVariants')}</Badge>}><ButtonLink variant="secondary" size="compact" to={`/variants/new?template=${encodeURIComponent(item.name)}`}>{t('pendingPage.addVariant')}</ButtonLink></PendingRow>) : empty('templates')}</TabsContent>
         <TabsContent value="margin">{filteredMargins.length ? list(pageOf(filteredMargins), (row) => row.selling.name, ({ item, selling, purchase, purchaseCost, marginPercentage }) => <PendingRow client={client} item={item} meta={`${selling.price_list || t('pendingPage.unknownPriceList')} · ${selling.uom || item.stock_uom || '—'}`} tags={<><Badge tone={marginPercentage < 0 ? 'danger' : 'warning'}>{t('pendingPage.marginValue', { value: marginPercentage.toFixed(1) })}</Badge><span className="pending-figure">{t('pendingPage.sellingPrice')} {formatPrice(selling)}</span><span className="pending-figure">{t('pendingPage.cost')} {formatPrice(purchase, purchaseCost)}</span></>}><ErpNextDocumentLink client={client} doctype="Item Price" name={selling.name} /><ErpNextDocumentLink client={client} doctype="Item Price" name={purchase?.name} /><ButtonLink variant="secondary" size="compact" to={priceManagementUrl(item.name, selling, 'selling', selling.price_list || preferences.sellingPriceList, returnTo)}>{t('pendingPage.editSalePrice')}</ButtonLink></PendingRow>) : empty('margin')}</TabsContent>
+        <TabsContent value="duplicates">{duplicateMessage && <Alert className="notice-info" role="status"><AlertDescription>{duplicateMessage}</AlertDescription></Alert>}{filteredDuplicates.length ? list(pageOf(filteredDuplicates), (row) => row.item.name, ({ item, groups }) => {
+          const name = item.item_name || item.name
+          const expanded = !collapsedDuplicateItems.has(item.name)
+          const recordCount = groups.reduce((count, group) => count + group.prices.length, 0)
+          return <section className="pending-duplicate-family" role="listitem">
+            <div className="pending-duplicate-parent">
+              <IconButton type="button" size="compact" label={expanded ? t('pendingPage.duplicateActions.collapse', { name }) : t('pendingPage.duplicateActions.expand', { name })} aria-expanded={expanded} icon={expanded ? <ChevronDown aria-hidden="true" /> : <ChevronDown className="-rotate-90" aria-hidden="true" />} onClick={() => setCollapsedDuplicateItems((current) => { const next = new Set(current); if (next.has(item.name)) next.delete(item.name); else next.add(item.name); return next })} />
+              <div className="pending-item-main"><h2 title={name}>{name}</h2><p>{item.name} · {t('pendingPage.duplicateActions.groupCount', { groups: groups.length, records: recordCount })}</p></div>
+              <ErpNextDocumentLink client={client} doctype="Item" name={item.name} />
+            </div>
+            {expanded && <div className="pending-duplicate-children">{groups.map(({ kind, prices: duplicateRecords, outOfValidityCount }) => {
+              const first = duplicateRecords[0]
+              const meta = `${first.price_list || t('pendingPage.unknownPriceList')} · ${first.currency || 'MXN'} · ${first.uom || item.stock_uom || '—'}`
+              const outdatedCount = duplicateRecords.filter((record) => outdatedReasonsByPriceName.has(record.name)).length
+              return <section className="pending-duplicate-group" key={`${kind}-${first.name}`}>
+                <div className="pending-duplicate-group-heading"><strong>{t(kind === 'buying' ? 'pendingPage.buyingList' : 'pendingPage.sellingList')}</strong><span>{meta}</span><Badge tone="danger">{t('pendingPage.duplicateRecords', { count: duplicateRecords.length })}</Badge>{outdatedCount > 0 && <Badge tone="warning">{t('pendingPage.outdatedActions.outdatedCount', { count: outdatedCount })}</Badge>}{outOfValidityCount > 0 && <Badge tone="neutral">{t('pendingPage.outOfValidity', { count: outOfValidityCount })}</Badge>}</div>
+                {duplicateRecords.map((record) => <div className="pending-duplicate-record" key={record.name}>
+                  <div className="pending-item-main"><strong>{formatPrice(record)}</strong><p>{record.name}{record.valid_from ? ` · ${t('pendingPage.duplicateActions.validFrom', { date: record.valid_from })}` : ''}{record.valid_upto ? ` · ${t('pendingPage.duplicateActions.validUntil', { date: record.valid_upto })}` : ''}{record.supplier ? ` · ${record.supplier}` : ''}{record.customer ? ` · ${record.customer}` : ''}</p></div>
+                  {outdatedReasonsByPriceName.has(record.name) && <div className="pending-item-tags">{outdatedReasonsByPriceName.get(record.name)?.map((reason) => <Badge key={reason} tone={reason === 'expired' ? 'danger' : 'warning'}>{t(`pendingPage.outdatedReasons.${reason}`)}</Badge>)}</div>}
+                  <div className="pending-item-actions"><ErpNextDocumentLink client={client} doctype="Item Price" name={record.name} />{can('Item Price', 'write') && <ButtonLink variant="secondary" size="compact" to={priceManagementUrl(item.name, record, kind, record.price_list || priceListFor(kind), returnTo)} aria-label={t('pendingPage.duplicateActions.editRecord', { name: record.name })}><Pencil className="mr-1 size-3.5" aria-hidden="true" />{t('pendingPage.duplicateActions.edit')}</ButtonLink>}{can('Item Price', 'delete') && <IconButton type="button" variant="danger" size="compact" label={t('pendingPage.duplicateActions.deleteRecord', { name: record.name })} icon={<Trash2 aria-hidden="true" />} disabled={deletePrice.isPending} onClick={() => void removePrice(record, 'duplicate')} />}</div>
+                </div>)}
+              </section>
+            })}</div>}
+          </section>
+        }) : empty('duplicates')}</TabsContent>
+        <TabsContent value="outdated">
+          {outdatedMessage && <Alert className="notice-info" role="status"><AlertDescription>{outdatedMessage}</AlertDescription></Alert>}
+          {outdatedCacheSources.length > 0 && <Alert className="notice-warning pending-outdated-cache" role="status"><AlertDescription><span>{t('pendingPage.outdatedCacheNotice', { sources: outdatedCacheSources.map((source) => `${source.name} (${t(`pendingPage.outdatedCacheStatus.${source.status}`)})`).join(' · ') })}</span><Button type="button" variant="secondary" size="compact" onClick={() => refresh.mutate()} disabled={refresh.isPending}>{refresh.isPending ? t('pendingPage.refreshing') : t('pendingPage.outdatedRefresh')}</Button></AlertDescription></Alert>}
+          {filteredOutdatedPrices.length ? list(pageOf(filteredOutdatedPrices), (row) => row.item.name, ({ item, records }) => {
+            const name = item.item_name || item.name
+            const expanded = !collapsedOutdatedItems.has(item.name)
+            return <section className="pending-duplicate-family" role="listitem">
+              <div className="pending-duplicate-parent">
+                <IconButton type="button" size="compact" label={expanded ? t('pendingPage.outdatedActions.collapse', { name }) : t('pendingPage.outdatedActions.expand', { name })} aria-expanded={expanded} icon={expanded ? <ChevronDown aria-hidden="true" /> : <ChevronDown className="-rotate-90" aria-hidden="true" />} onClick={() => setCollapsedOutdatedItems((current) => { const next = new Set(current); if (next.has(item.name)) next.delete(item.name); else next.add(item.name); return next })} />
+                <div className="pending-item-main"><h2 title={name}>{name}</h2><p>{item.name} · {t('pendingPage.outdatedActions.priceCount', { count: records.length })}</p></div>
+                <ErpNextDocumentLink client={client} doctype="Item" name={item.name} />
+              </div>
+              {expanded && <div className="pending-duplicate-children">{records.map(({ price, reasons }) => {
+                const kind: PendingPriceKind = price.buying ? 'buying' : 'selling'
+                return <div className="pending-duplicate-record" key={price.name}>
+                  <div className="pending-item-main"><strong>{formatPrice(price)}</strong><p>{price.name} · {price.price_list || t('pendingPage.unknownPriceList')} · {price.uom || item.stock_uom || '—'}{price.valid_upto ? ` · ${t('pendingPage.outdatedActions.validUntil', { date: price.valid_upto })}` : ''}</p></div>
+                  <div className="pending-item-tags">{reasons.map((reason) => <Badge key={reason} tone={reason === 'expired' ? 'danger' : 'warning'}>{t(`pendingPage.outdatedReasons.${reason}`)}</Badge>)}</div>
+                  <div className="pending-item-actions"><ErpNextDocumentLink client={client} doctype="Item Price" name={price.name} />{can('Item Price', 'write') && <ButtonLink variant="secondary" size="compact" to={priceManagementUrl(item.name, price, kind, price.price_list || priceListFor(kind), returnTo)} aria-label={t('pendingPage.outdatedActions.editRecord', { name: price.name })}><Pencil className="mr-1 size-3.5" aria-hidden="true" />{t('pendingPage.outdatedActions.edit')}</ButtonLink>}{can('Item Price', 'delete') && <IconButton type="button" variant="danger" size="compact" label={t('pendingPage.outdatedActions.deleteRecord', { name: price.name })} icon={<Trash2 aria-hidden="true" />} disabled={deletePrice.isPending} onClick={() => void removePrice(price, 'outdated')} />}</div>
+                </div>
+              })}</div>}
+            </section>
+          }) : empty('outdated')}
+        </TabsContent>
         <TabsContent value="images">{!imagesReady ? <div className="pending-empty-state"><ImageOff aria-hidden="true" /><div><h2>{t('pendingPage.imagesNeedRefresh')}</h2><p>{t('pendingPage.imagesNeedRefreshDescription')}</p></div><Button type="button" onClick={() => refresh.mutate()} disabled={refresh.isPending}>{refresh.isPending ? t('pendingPage.refreshing') : t('pendingPage.refresh')}</Button></div> : <PendingImages client={client} profileId={profileId} view={imageView} groups={pageOf(filteredImageGroups)} rows={pageOf(filteredImageRows)} expansion={imageExpansion} empty={empty('images')} onAssignImage={(item) => { setImageSaveMessage(''); setImageItem(item) }} onImagesSaved={updateImageCache} onMessage={setImageSaveMessage} />}</TabsContent>
         <TabsContent value="stock">{stockRefreshMessage && <p className="pending-refresh-message" role="status">{stockRefreshMessage}</p>}{stockRefresh.error && <CatalogErrorNotice error={stockRefresh.error} />}{!stock.data ? <div className="pending-empty-state"><CircleAlert aria-hidden="true" /><div><h2>{t('pendingPage.stockCacheMissing')}</h2><p>{t('pendingPage.stockCacheMissingDescription')}</p></div><Button type="button" onClick={() => stockRefresh.mutate()} disabled={stockRefresh.isPending}>{stockRefresh.isPending ? t('pendingPage.stockRefreshing') : t('pendingPage.stockRefresh')}</Button></div> : filteredStockShortages.length ? list(pageOf(filteredStockShortages), (row) => row.item.name, ({ item, actualQty, projectedQty, safetyStock, status }) => <PendingRow client={client} item={item} meta={item.stock_uom} tags={<><Badge tone={status === 'out' ? 'danger' : 'warning'}>{t(`pendingPage.stockStatus.${status}`)}</Badge><span className="pending-figure">{t('pendingPage.actualStock')} {formatQuantity(actualQty)}</span><span className="pending-figure">{t('pendingPage.projectedStock')} {formatQuantity(projectedQty)}</span>{status === 'low' && <span className="pending-figure">{t('pendingPage.safetyStock')} {formatQuantity(safetyStock)}</span>}</>}><StockResolveMenu name={item.item_name || item.name} links={{
           reconcile: `/stock/reconciliation?${new URLSearchParams({ item: item.name, ...(stockWarehouse ? { itemWarehouse: stockWarehouse } : {}), returnTo })}`,
@@ -283,6 +394,7 @@ export function PendingPage({ client, profileId }: { client: Client; profileId: 
       <div className="sr-only" aria-live="polite">{t('pendingPage.count', { count: activeCount })}</div>
     </>}
     <PendingImageEditor key={imageItem?.name ?? 'closed'} client={client} item={imageItem} onClose={() => setImageItem(null)} onSaved={saveItemImage} />
+    {confirmDialog}
   </section>
 }
 

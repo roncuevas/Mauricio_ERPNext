@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf'
 import autoTable from 'jspdf-autotable'
+import packageJson from '../../package.json'
 import type { CatalogPdfField, CatalogPdfFieldDefinition, CatalogPdfKind, CatalogPdfRow } from './catalog-pdf-data'
 import { catalogPdfFieldValue } from './catalog-pdf-data'
 import type { ItemPrice } from './types'
@@ -15,6 +16,7 @@ export async function generateCatalogPdf(options: {
   includeImages: boolean
   rows: CatalogPdfRow[]
   images: CatalogPdfImage[]
+  footer?: { company?: string; email?: string }
   labels: { image: string; buy: string; sell: string; disabled: string; active: string; unknownItem: string; generated: string; page: string }
 }) {
   const imageNames = new Set(options.rows.map((row) => row.imageKey).filter(Boolean))
@@ -106,7 +108,12 @@ export async function generateCatalogPdf(options: {
       doc.setFont('helvetica', 'normal')
       doc.setFontSize(7)
       doc.setTextColor(...muted)
-      doc.text(pageText, doc.internal.pageSize.getWidth() - 12, doc.internal.pageSize.getHeight() - 6, { align: 'right' })
+      const pageWidth = doc.internal.pageSize.getWidth()
+      const footerY = doc.internal.pageSize.getHeight() - 6
+      const leftFooter = [options.footer?.company, 'Mauricio', `v${packageJson.version}`].filter(Boolean).join(' · ')
+      doc.text(fitFooterText(doc, leftFooter, 78), 12, footerY)
+      if (options.footer?.email) doc.text(fitFooterText(doc, options.footer.email, 104), pageWidth / 2, footerY, { align: 'center' })
+      doc.text(pageText, pageWidth - 12, footerY, { align: 'right' })
     },
   })
 
@@ -114,6 +121,13 @@ export async function generateCatalogPdf(options: {
   const filename = `${options.kind}-${date}.pdf`
   const blob = doc.output('blob')
   return { filename, blob, missingImages: options.includeImages ? imageNames.size - imageData.size : 0 }
+}
+
+function fitFooterText(doc: jsPDF, value: string, maxWidth: number) {
+  if (doc.getTextWidth(value) <= maxWidth) return value
+  let shortened = value
+  while (shortened.length > 1 && doc.getTextWidth(`${shortened}…`) > maxWidth) shortened = shortened.slice(0, -1)
+  return `${shortened}...`
 }
 
 function pdfColumnWidth(field: CatalogPdfField | 'image', kind: CatalogPdfKind) {

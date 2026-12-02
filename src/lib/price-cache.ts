@@ -15,3 +15,9 @@ export async function patchItemPriceCatalog(profileId: string, price: ItemPrice)
   if (!cache) return null
   return writeItemPriceCatalog({ ...cache, locallyModified: true, prices: [...cache.prices.filter((candidate) => candidate.name !== price.name), price] })
 }
+
+export async function deleteItemPriceCatalog(profileId: string, priceName: string) {
+  const cache = await readItemPriceCatalog(profileId)
+  if (!cache) return null
+  return writeItemPriceCatalog({ ...cache, locallyModified: true, prices: cache.prices.filter((candidate) => candidate.name !== priceName) })
+}

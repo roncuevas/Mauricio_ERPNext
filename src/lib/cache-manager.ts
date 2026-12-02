@@ -32,7 +32,7 @@ export function managedCacheQueryKeys(profileId: string, id: ManagedCacheId) {
   if (id === 'products') keys.push(queryKeys.catalog.item(profileId), queryKeys.catalog.variant(profileId))
   if (id === 'variants' || id === 'uom') { keys.push(queryKeys.catalog.variant(profileId), queryKeys.uom.options(profileId)) }
   if (id === 'prices') keys.push(queryKeys.catalog.price(profileId))
-  if (id === 'priceLists') keys.push(queryKeys.prices.lists(profileId))
+  if (id === 'priceLists') keys.push(queryKeys.prices.lists(profileId), queryKeys.catalog.priceListCache(profileId))
   if (id === 'stock') keys.push(queryKeys.catalog.stock(profileId))
   if (id === 'suppliers') keys.push(queryKeys.catalog.supplier(profileId))
   if (id === 'doctypes') keys.push(queryKeys.catalog.doctype(profileId))
@@ -190,6 +190,11 @@ async function readSnapshot<T>(store: ReturnType<typeof createCacheStore<CacheSn
   return store.read(profileId)
 }
 
+/** Reads the locally cached POS profiles for document context in offline-capable views. */
+export async function readPosContextCache(profileId: string) {
+  return safeRead(() => readSnapshot(posContextStore, profileId))
+}
+
 async function safeRead<T>(reader: () => Promise<T | null>) {
   try { return await reader() } catch { return null }
 }
@@ -200,7 +205,7 @@ async function loadItems(client: ErpNextClient, profileId: string, onProgress?: 
   let start = 0
   while (true) {
     onProgress?.(`${since ? 'Sincronizando' : 'Descargando'} productos: ${items.length}`)
-    const batch = await client.listDocuments<CachedItem>('Item', { fields: ['name', 'image', 'item_code', 'item_name', 'brand', 'item_group', 'stock_uom', 'sales_uom', 'purchase_uom', 'weight_per_unit', 'weight_uom', 'variant_of', 'has_variants', 'disabled', 'modified'], ...(since ? { filters: [['modified', '>=', since] as [string, string, unknown]] } : {}), start, pageLength: 500, orderBy: 'modified desc' })
+    const batch = await client.listDocuments<CachedItem>('Item', { fields: ['name', 'image', 'item_code', 'item_name', 'brand', 'item_group', 'stock_uom', 'sales_uom', 'purchase_uom', 'weight_per_unit', 'weight_uom', 'variant_of', 'has_variants', 'disabled', 'end_of_life', 'modified'], ...(since ? { filters: [['modified', '>=', since] as [string, string, unknown]] } : {}), start, pageLength: 500, orderBy: 'modified desc' })
     items.push(...batch.data)
     if (batch.data.length < 500) break
     start += batch.data.length
@@ -231,7 +236,7 @@ async function loadVariants(client: ErpNextClient, profileId: string, onProgress
   let start = 0
   while (true) {
     onProgress?.(`Descargando variantes: ${items.length}`)
-    const batch = await client.listDocuments<VariantItem>('Item', { fields: ['name', 'image', 'item_code', 'item_name', 'brand', 'item_group', 'stock_uom', 'safety_stock', 'sales_uom', 'purchase_uom', 'weight_per_unit', 'weight_uom', 'variant_of', 'has_variants', 'disabled', 'is_stock_item', 'is_sales_item', 'is_purchase_item', 'has_serial_no', 'has_batch_no'], start, pageLength: 500, orderBy: 'item_name asc' })
+    const batch = await client.listDocuments<VariantItem>('Item', { fields: ['name', 'image', 'item_code', 'item_name', 'brand', 'item_group', 'stock_uom', 'safety_stock', 'sales_uom', 'purchase_uom', 'weight_per_unit', 'weight_uom', 'variant_of', 'has_variants', 'disabled', 'end_of_life', 'is_stock_item', 'is_sales_item', 'is_purchase_item', 'has_serial_no', 'has_batch_no'], start, pageLength: 500, orderBy: 'item_name asc' })
     items.push(...batch.data)
     if (batch.data.length < 500) break
     start += batch.data.length
@@ -287,6 +292,11 @@ export async function readManagedCacheOverviews(profileId: string): Promise<Mana
     const hasFailedAttempt = Boolean(error)
     return { id, ...cacheLabels[id], updatedAt: snapshots[id].updatedAt, lastAttemptAt: sync?.lastAttemptAt, lastSuccessAt: sync?.lastSuccessAt ?? snapshots[id].updatedAt, count: snapshots[id].count, error, issues, status: hasFailedAttempt ? 'error' : snapshots[id].updatedAt ? getCacheStatus(cacheLabels[id].kind, { updatedAt: snapshots[id].updatedAt }) : 'missing' }
   })
+}
+
+/** Reads only the locally cached price lists; page navigation must not trigger a network refresh. */
+export async function readCachedPriceListSnapshot(profileId: string) {
+  return safeRead(() => readSnapshot(priceListStore, profileId))
 }
 
 export async function readHomeCacheData(profileId: string): Promise<HomeCacheData> {

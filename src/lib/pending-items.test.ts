@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { findIncompleteCatalogItems, findMissingImageGroups, countMissingImages, missingImageRows, filterByInheritance, findPendingItems, findStockShortages, summarizePending } from './pending-items'
-import type { ItemPrice, StockBin, VariantItem } from './types'
+import { findIncompleteCatalogItems, findMissingImageGroups, countMissingImages, missingImageRows, filterByInheritance, findOutdatedPrices, findPendingItems, findStockShortages, summarizePending } from './pending-items'
+import type { ItemPrice, PriceList, StockBin, VariantItem } from './types'
 
 const item = (name: string, fields: Partial<VariantItem> = {}): VariantItem => ({ name, ...fields })
 const price = (item_code: string, price_list: string, kind: 'buying' | 'selling', fields: Partial<ItemPrice> = {}): ItemPrice => ({ name: `${item_code}-${price_list}-${kind}`, item_code, price_list, [kind]: 1, ...fields })
@@ -59,6 +59,31 @@ describe('findPendingItems', () => {
 })
 
 describe('other pending checks', () => {
+  it('finds expired prices and prices tied to disabled or end-of-life records', () => {
+    const items = [
+      item('expired'),
+      item('disabled', { disabled: 1 }),
+      item('end-of-life', { end_of_life: '2026-11-23' }),
+      item('disabled-list'),
+      item('current'),
+    ]
+    const prices = [
+      price('expired', 'Active', 'selling', { valid_upto: '2026-11-23' }),
+      price('disabled', 'Active', 'buying'),
+      price('end-of-life', 'Active', 'selling'),
+      price('disabled-list', 'Disabled', 'buying'),
+      price('current', 'Active', 'selling', { valid_upto: '2026-11-25' }),
+    ]
+    const priceLists: PriceList[] = [{ name: 'Active', enabled: 1 }, { name: 'Disabled', enabled: 0 }]
+
+    expect(findOutdatedPrices(items, prices, priceLists, '2026-11-24').map(({ item: product, records }) => [product.name, records[0].reasons])).toEqual([
+      ['disabled', ['disabledItem']],
+      ['disabled-list', ['disabledPriceList']],
+      ['end-of-life', ['itemEndOfLife']],
+      ['expired', ['expired']],
+    ])
+  })
+
   it('skips disabled items without an image', () => {
     const groups = findMissingImageGroups([item('shown'), item('hidden', { disabled: 1 }), item('with-image', { image: '/a.png' })])
     expect(groups).toEqual([{ kind: 'item', item: expect.objectContaining({ name: 'shown' }) }])
@@ -115,7 +140,7 @@ describe('summarizePending', () => {
   it('counts each pending category the way the Pendientes tabs do', () => {
     const items = [item('Martillo'), item('Pinzas', { image: '' }), item('Taladro', { item_group: '' }), item('Gorra', { has_variants: 1 })]
     const prices = [price('Martillo', 'Compra', true, 95), price('Martillo', 'Venta', false), price('Taladro', 'Compra', true, 50), price('Taladro', 'Venta', false)]
-    expect(summarizePending({ items, prices, stock: null, imagesReady: true, preferences }, '2026-11-24')).toEqual({ prices: 1, templates: 1, margin: 1, images: 1, stock: null, data: 1 })
+    expect(summarizePending({ items, prices, stock: null, imagesReady: true, preferences }, '2026-11-24')).toEqual({ prices: 1, templates: 1, margin: 1, duplicates: 0, outdated: 0, images: 1, stock: null, data: 1 })
   })
 
   it('leaves images unknown until the catalog tracks them', () => {

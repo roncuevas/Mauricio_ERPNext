@@ -4,16 +4,24 @@ import { useTranslation } from 'react-i18next'
 import { Button, Notice } from './ui'
 import { Checkbox, CheckboxIndicator } from './ui/checkbox'
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from './ui/sheet'
+import { usePermissions } from './permissions-provider'
 import { buildCatalogPdfRows, catalogPdfFieldValue, getCatalogPdfFields, type CatalogPdfField, type CatalogPdfKind } from '../lib/catalog-pdf-data'
+import { readPosContextCache } from '../lib/cache-manager'
+import { readPosPreferences } from '../lib/pos-preferences'
 import { readProductImages } from '../lib/product-image-cache'
+import type { createErpNextClient } from '../lib/erpnext'
 import type { ItemPrice, VariantItem } from '../lib/types'
 
-export function CatalogPdfExport({ kind, profileId, items, prices = [], updatedAt }: { kind: CatalogPdfKind; profileId: string; items: VariantItem[]; prices?: ItemPrice[]; updatedAt?: string }) {
+type Client = ReturnType<typeof createErpNextClient>
+
+export function CatalogPdfExport({ client, kind, profileId, items, prices = [], updatedAt }: { client: Client; kind: CatalogPdfKind; profileId: string; items: VariantItem[]; prices?: ItemPrice[]; updatedAt?: string }) {
   const { t, i18n } = useTranslation()
+  const { snapshot } = usePermissions()
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<Set<CatalogPdfField>>(new Set())
   const [includeImages, setIncludeImages] = useState(false)
   const [includeDisabled, setIncludeDisabled] = useState(false)
+  const [includeBuyingPrices, setIncludeBuyingPrices] = useState(true)
   const [includeSellingPrices, setIncludeSellingPrices] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -28,9 +36,9 @@ export function CatalogPdfExport({ kind, profileId, items, prices = [], updatedA
   const definitions = useMemo(() => getCatalogPdfFields(kind, labels), [kind, labels])
   const rows = useMemo(() => {
     const catalogRows = buildCatalogPdfRows(kind, items, prices, includeDisabled)
-    if (kind !== 'prices' || includeSellingPrices) return catalogRows
-    return catalogRows.filter((row) => row.kind === 'item' || row.price?.buying === true || row.price?.buying === 1)
-  }, [kind, items, prices, includeDisabled, includeSellingPrices])
+    if (kind !== 'prices') return catalogRows
+    return catalogRows.filter((row) => row.kind === 'item' || (includeBuyingPrices && (row.price?.buying === true || row.price?.buying === 1)) || (includeSellingPrices && (row.price?.selling === true || row.price?.selling === 1)))
+  }, [kind, items, prices, includeDisabled, includeBuyingPrices, includeSellingPrices])
   const selectedDefinitions = definitions.filter((field) => selected.has(field.id))
 
   useEffect(() => {
@@ -38,6 +46,7 @@ export function CatalogPdfExport({ kind, profileId, items, prices = [], updatedA
     setSelected(new Set(definitions.filter((field) => field.defaultSelected).map((field) => field.id)))
     setIncludeImages(false)
     setIncludeDisabled(false)
+    setIncludeBuyingPrices(true)
     setIncludeSellingPrices(true)
     setError('')
     setMessage('')
@@ -58,6 +67,14 @@ export function CatalogPdfExport({ kind, profileId, items, prices = [], updatedA
     setError('')
     setMessage('')
     try {
+      const userIdIsEmail = Boolean(snapshot?.user?.includes('@'))
+      const [userProfile, posContext] = await Promise.all([
+        snapshot?.user && !userIdIsEmail ? client.getUserProfile(snapshot.user).catch(() => null) : Promise.resolve(null),
+        readPosContextCache(profileId),
+      ])
+      const userEmail = userProfile?.email?.trim() || (userIdIsEmail ? snapshot?.user : undefined)
+      const savedPosProfile = readPosPreferences(profileId).profileName
+      const posProfile = posContext?.data.profiles.find((profile) => profile.name === savedPosProfile) ?? posContext?.data.profiles[0]
       const imageNames = includeImages ? Array.from(new Set(rows.filter((row) => row.imageKey && row.item.image).map((row) => row.imageKey))) : []
       const records = includeImages ? await readProductImages(profileId, imageNames) : []
       const imageUrls = new Map(items.map((item) => [item.name, item.image]))
@@ -65,7 +82,7 @@ export function CatalogPdfExport({ kind, profileId, items, prices = [], updatedA
       const { generateCatalogPdf } = await import('../lib/catalog-pdf')
       const result = await generateCatalogPdf({
         kind, title: t('catalogPdf.title', { catalog: catalogLabel }), updatedAt, locale: i18n.language === 'en' ? 'en-US' : 'es-MX',
-        fields: selectedDefinitions, includeImages, rows, images,
+        fields: selectedDefinitions, includeImages, rows, images, footer: { company: posProfile?.company, email: userEmail },
         labels: { image: labels.image, buy: t('catalogPdf.buy'), sell: t('catalogPdf.sell'), disabled: t('catalogPdf.disabled'), active: t('catalogPdf.active'), unknownItem: t('catalogPdf.unknownItem'), generated: t('catalogPdf.generated'), page: t('catalogPdf.page') },
       })
       const objectUrl = URL.createObjectURL(result.blob)
@@ -107,10 +124,14 @@ export function CatalogPdfExport({ kind, profileId, items, prices = [], updatedA
           <div className="space-y-3 border-t border-[var(--color-border-subtle)] pt-4">
             {kind === 'prices' && <div>
               <label className="flex items-center gap-2.5 text-sm">
+                <Checkbox className="data-[state=checked]:text-white" checked={includeBuyingPrices} onCheckedChange={(checked) => setIncludeBuyingPrices(checked === true)} aria-label={t('catalogPdf.includeBuyingPrices')}><CheckboxIndicator /></Checkbox>
+                <span>{t('catalogPdf.includeBuyingPrices')}</span>
+              </label>
+              <label className="mt-2 flex items-center gap-2.5 text-sm">
                 <Checkbox className="data-[state=checked]:text-white" checked={includeSellingPrices} onCheckedChange={(checked) => setIncludeSellingPrices(checked === true)} aria-label={t('catalogPdf.includeSellingPrices')}><CheckboxIndicator /></Checkbox>
                 <span>{t('catalogPdf.includeSellingPrices')}</span>
               </label>
-              <p className="ml-6 mt-1 text-xs text-[var(--color-muted)]">{t('catalogPdf.includeSellingPricesHint')}</p>
+              <p className="ml-6 mt-1 text-xs text-[var(--color-muted)]">{t('catalogPdf.priceTypesHint')}</p>
             </div>}
             <label className="flex items-center gap-2.5 text-sm">
               <Checkbox className="data-[state=checked]:text-white" checked={includeImages} onCheckedChange={(checked) => setIncludeImages(checked === true)} aria-label={t('catalogPdf.includeImages')}><CheckboxIndicator /></Checkbox>
@@ -132,7 +153,7 @@ export function CatalogPdfExport({ kind, profileId, items, prices = [], updatedA
           {message && <Notice tone="info">{message}</Notice>}
         </div>
         <SheetFooter className="border-t border-[var(--color-border-subtle)] pt-4">
-          <Button type="button" disabled={!rows.length || busy} loading={busy} onClick={() => void download()}>{busy ? t('catalogPdf.generating') : t('catalogPdf.generate')}<Download aria-hidden="true" className="ml-2 size-4" /></Button>
+          <Button type="button" disabled={!rows.length || busy || kind === 'prices' && !includeBuyingPrices && !includeSellingPrices} loading={busy} onClick={() => void download()}>{busy ? t('catalogPdf.generating') : t('catalogPdf.generate')}<Download aria-hidden="true" className="ml-2 size-4" /></Button>
           <Button type="button" variant="secondary" disabled={busy} onClick={() => setOpen(false)}>{t('common.cancel')}</Button>
         </SheetFooter>
       </SheetContent>
