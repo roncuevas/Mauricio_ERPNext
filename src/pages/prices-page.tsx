@@ -3,11 +3,12 @@ import { useTranslation } from 'react-i18next'
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, ButtonLink, Card, CardContent, Field, Input, Label, Notice, PageHeader, RefreshButton, SearchButton, SearchInput, Spinner } from '../components/ui'
+import { Trash2 } from 'lucide-react'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '../components/ui/alert-dialog'
 import { createErpNextClient } from '../lib/erpnext'
 import { listAllDocuments } from '../lib/pagination'
-import { patchItemPriceCatalog } from '../lib/price-cache'
+import { deleteItemPriceCatalog, patchItemPriceCatalog } from '../lib/price-cache'
 import { buildVariantTree } from '../lib/variant-cache'
 import { variantSearchScore } from '../components/variant-tree'
 import { averageComparableOppositeTypePrice, calculateGrossMargin, findComparablePurchases, findDuplicateItemPrice, suggestComparableItemPrice } from '../lib/pricing'
@@ -25,6 +26,7 @@ import { useDocumentPermissions } from '../components/use-document-permissions'
 import { usePermissions } from '../components/permissions-provider'
 import { ErpNextDocumentLink } from '../components/erpnext-document-link'
 import { CatalogPdfExport } from '../components/catalog-pdf-export'
+import { useConfirmDialog } from '../components/confirm-dialog'
 
 type Client = ReturnType<typeof createErpNextClient>
 const defaultStockUomOption = '__default_stock_uom__'
@@ -57,6 +59,16 @@ function sortPricesByPriceList(prices: ItemPrice[]) {
     const listOrder = (left.price_list || 'Sin lista').localeCompare(right.price_list || 'Sin lista', 'es', { sensitivity: 'base' })
     return listOrder || (left.name || '').localeCompare(right.name || '', 'es', { sensitivity: 'base' })
   })
+}
+
+async function deletePriceRecord(client: Client, profileId: string, priceName: string, permissionError: string) {
+  if (!(await client.hasPermission('Item Price', 'delete', priceName))) throw new Error(permissionError)
+  await client.deleteDocument('Item Price', priceName)
+  try {
+    return { cache: await deleteItemPriceCatalog(profileId, priceName), cacheWriteFailed: false }
+  } catch {
+    return { cache: null, cacheWriteFailed: true }
+  }
 }
 
 function MarginSummary({ selling, purchases }: { selling: ItemPrice; purchases: ItemPrice[] }) {
@@ -363,6 +375,7 @@ export function PricesPage({ client, profileId }: { client: Client; profileId: s
 export function PriceManagementPage({ client, profileId }: { client: Client; profileId: string }) {
   const { t, i18n } = useTranslation()
   const { can } = usePermissions()
+  const { confirm, dialog: confirmDialog } = useConfirmDialog()
   const { itemName } = useParams<{ itemName: string }>()
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
@@ -375,6 +388,8 @@ export function PriceManagementPage({ client, profileId }: { client: Client; pro
   const priceListsQuery = useQuery({ queryKey: queryKeys.prices.lists(profileId), queryFn: () => loadPriceLists(client), staleTime: 5 * 60 * 1000 })
   const [editingPriceName, setEditingPriceName] = useState(searchParams.get('price') ?? '')
   const [message, setMessage] = useState('')
+  const [deleteError, setDeleteError] = useState('')
+  const [deletingPriceName, setDeletingPriceName] = useState('')
   const [sessionPrices, setSessionPrices] = useState<ItemPrice[]>([])
   const returnToPrices = searchParams.get('returnTo') || '/prices'
   const returnLabel = returnToPrices === '/items' ? t('pricesPage.backToProducts') : returnToPrices.startsWith('/pendientes') ? t('pricesPage.backToPending') : t('pricesPage.backToPrices')
@@ -391,9 +406,35 @@ export function PriceManagementPage({ client, profileId }: { client: Client; pro
     if (returnToPrices.startsWith('/pos')) navigate(returnToPrices)
   }
 
+  async function deletePrice(price: ItemPrice) {
+    if (deletingPriceName) return
+    const accepted = await confirm({
+      title: t('pricesPage.deletePriceTitle'),
+      description: t('pricesPage.deletePriceDescription', { name: price.name }),
+      confirmLabel: t('pricesPage.deletePrice'),
+      tone: 'danger',
+    })
+    if (!accepted) return
+
+    setDeletingPriceName(price.name)
+    setDeleteError('')
+    setMessage('')
+    try {
+      const { cache: nextCache, cacheWriteFailed } = await deletePriceRecord(client, profileId, price.name, t('settings.permissions.deniedDescription'))
+      queryClient.setQueryData<ItemPriceCatalogCache | null>(queryKeys.catalog.price(profileId), (cache) => nextCache ?? (cache ? { ...cache, locallyModified: true, prices: cache.prices.filter((candidate) => candidate.name !== price.name) } : cache))
+      setSessionPrices((current) => current.filter((candidate) => candidate.name !== price.name))
+      if (editingPriceName === price.name) setEditingPriceName('')
+      setMessage(t(cacheWriteFailed ? 'pricesPage.priceDeleteCacheWarning' : 'pricesPage.priceDeleted'))
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : t('pricesPage.priceDeleteError'))
+    } finally {
+      setDeletingPriceName('')
+    }
+  }
+
   // itemQuery is disabled when the item is already cached; a disabled query stays `isPending`, so wait only while it loads.
   if (pricesQuery.isPending || variantsQuery.isPending || itemQuery.isLoading) return <section><Spinner /></section>
   if (!item && itemQuery.isError) return <section><CatalogErrorNotice error={itemQuery.error} /><Button className="mt-3" type="button" variant="secondary" onClick={() => navigate(returnToPrices)}>{returnLabel}</Button></section>
   if (!item) return <section><Notice>{t('pricesPage.productNotFound')}</Notice><Button className="mt-3" type="button" variant="secondary" onClick={() => navigate(returnToPrices)}>{returnLabel}</Button></section>
-  return <section className="price-management-workspace"><PageHeader title={editingPrice ? t('pricesPage.editPrice') : t('pricesPage.addPrice')} description={t('pricesPage.managementDescription', { item: item.item_name || item.name })} action={<Button type="button" variant="secondary" onClick={() => navigate(returnToPrices)}>{returnLabel}</Button>} /><div className="price-management-summary"><div><span className="price-management-label">{t('common.product')}</span><strong>{item.item_name || item.name}</strong><code>{item.name}</code></div><div><span className="price-management-label">{t('pricesPage.existingPrices')}</span><strong>{existingPrices.length}</strong></div><div className="price-management-links"><ErpNextDocumentLink client={client} doctype="Item" name={item.name} /><ErpNextDocumentLink client={client} doctype="Item Price" name={editingPrice?.name} /></div>{can('Item Price', 'create') && <Button type="button" variant="secondary" onClick={() => setEditingPriceName('')}>{t('pricesPage.addAnother')}</Button>}</div><div className="price-management-existing"><div className="price-management-section-heading"><h2>{t('pricesPage.currentPrices')}</h2><span>{existingPrices.length}</span></div>{existingPrices.length ? existingPrices.map((price) => <div className={`price-management-entry${price.name === editingPriceName ? ' price-management-entry-active' : ''}`} key={price.name}><div><span className={`price-kind ${price.buying ? 'price-kind-buying' : 'price-kind-selling'}`}>{price.buying ? t('pricesPage.buying') : t('pricesPage.selling')}</span><strong>{money(price, i18n.language)}</strong></div><div><span>{price.price_list || t('pricesPage.noList')}</span><span>{t('pricesPage.uomLabel')} {priceUomLabel(price, t('pricesPage.defaultStockUom', { uom: item.stock_uom || '—' }))}</span><PriceValidity price={price} />{price.buying ? <span>{t('common.supplier')}: {price.supplier || t('pricesPage.general')}</span> : price.customer ? <span>{t('common.customer')}: {price.customer}</span> : null}</div>{can('Item Price', 'write') && <Button type="button" variant="secondary" onClick={() => setEditingPriceName(price.name)}>{t('common.edit')}</Button>}</div>) : <p className="muted">{t('pricesPage.noSavedPrices')}</p>}</div>{message && <Notice tone="info">{message}</Notice>}{priceListsQuery.isError && <CatalogErrorNotice error={priceListsQuery.error} onRetry={() => { void priceListsQuery.refetch() }} />}<PriceEditor key={`${item.name}-${editingPrice?.name ?? 'new'}`} client={client} item={item} price={editingPrice} prices={existingPrices} priceLists={priceListsQuery.data ?? []} defaultPriceList={searchParams.get('priceList') ?? undefined} defaultKind={searchParams.get('kind') === 'buying' ? 'buying' : searchParams.get('kind') === 'selling' ? 'selling' : undefined} defaultUom={searchParams.get('uom') ?? undefined} returnTo={`${location.pathname}${location.search}`} onSaved={savePrice} onClose={() => navigate(returnToPrices)} /></section>
+  return <section className="price-management-workspace"><PageHeader title={editingPrice ? t('pricesPage.editPrice') : t('pricesPage.addPrice')} description={t('pricesPage.managementDescription', { item: item.item_name || item.name })} action={<Button type="button" variant="secondary" onClick={() => navigate(returnToPrices)}>{returnLabel}</Button>} /><div className="price-management-summary"><div><span className="price-management-label">{t('common.product')}</span><strong>{item.item_name || item.name}</strong><code>{item.name}</code></div><div><span className="price-management-label">{t('pricesPage.existingPrices')}</span><strong>{existingPrices.length}</strong></div><div className="price-management-links"><ErpNextDocumentLink client={client} doctype="Item" name={item.name} /><ErpNextDocumentLink client={client} doctype="Item Price" name={editingPrice?.name} /></div>{can('Item Price', 'create') && <Button type="button" variant="secondary" onClick={() => setEditingPriceName('')}>{t('pricesPage.addAnother')}</Button>}</div><div className="price-management-existing"><div className="price-management-section-heading"><h2>{t('pricesPage.currentPrices')}</h2><span>{existingPrices.length}</span></div>{existingPrices.length ? existingPrices.map((price) => <div className={`price-management-entry${price.name === editingPriceName ? ' price-management-entry-active' : ''}`} key={price.name}><div><span className={`price-kind ${price.buying ? 'price-kind-buying' : 'price-kind-selling'}`}>{price.buying ? t('pricesPage.buying') : t('pricesPage.selling')}</span><strong>{money(price, i18n.language)}</strong></div><div><span>{price.price_list || t('pricesPage.noList')}</span><span>{t('pricesPage.uomLabel')} {priceUomLabel(price, t('pricesPage.defaultStockUom', { uom: item.stock_uom || '—' }))}</span><PriceValidity price={price} />{price.buying ? <span>{t('common.supplier')}: {price.supplier || t('pricesPage.general')}</span> : price.customer ? <span>{t('common.customer')}: {price.customer}</span> : null}</div><div className="flex items-center gap-2">{can('Item Price', 'write') && <Button type="button" variant="secondary" onClick={() => setEditingPriceName(price.name)}>{t('common.edit')}</Button>}<Button type="button" variant="danger" size="compact" disabled={Boolean(deletingPriceName)} onClick={() => void deletePrice(price)}><Trash2 aria-hidden="true" />{deletingPriceName === price.name ? t('pricesPage.deletingPrice') : t('pricesPage.deletePrice')}</Button></div></div>) : <p className="muted">{t('pricesPage.noSavedPrices')}</p>}</div>{deleteError && <Notice tone="warning">{deleteError}</Notice>}{message && <Notice tone="info">{message}</Notice>}{priceListsQuery.isError && <CatalogErrorNotice error={priceListsQuery.error} onRetry={() => { void priceListsQuery.refetch() }} />}<PriceEditor key={`${item.name}-${editingPrice?.name ?? 'new'}`} client={client} item={item} price={editingPrice} prices={existingPrices} priceLists={priceListsQuery.data ?? []} defaultPriceList={searchParams.get('priceList') ?? undefined} defaultKind={searchParams.get('kind') === 'buying' ? 'buying' : searchParams.get('kind') === 'selling' ? 'selling' : undefined} defaultUom={searchParams.get('uom') ?? undefined} returnTo={`${location.pathname}${location.search}`} onSaved={savePrice} onClose={() => navigate(returnToPrices)} />{confirmDialog}</section>
 }
