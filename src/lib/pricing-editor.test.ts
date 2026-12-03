@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { averageComparableOppositeTypePrice, findDuplicateItemPrice, suggestComparableItemPrice } from './pricing'
+import { averageComparableOppositeTypePrice, findDuplicateItemPrice, suggestComparableItemPrice, suggestConvertedItemPrice } from './pricing'
 
 describe('price editor suggestions and duplicate detection', () => {
   const candidate = { name: 'CANDIDATE', item_code: 'ITEM-1', price_list: 'Nueva Venta', price_list_rate: 0, selling: 1, buying: 0, uom: 'Kg', currency: 'MXN' }
@@ -50,5 +50,28 @@ describe('price editor suggestions and duplicate detection', () => {
       { ...candidate, name: 'PRICE-5', price_list: 'Vencida', price_list_rate: 999, valid_upto: '2025-01-01' },
     ]
     expect(suggestComparableItemPrice(prices, candidate, 'Kg', '2026-10-29')).toMatchObject({ average: 90, count: 2 })
+  })
+
+  it('converts an existing price to the requested UOM using stock-UOM conversion factors', () => {
+    const itemPrices = [{ ...candidate, name: 'UNIT-PRICE', price_list: 'Standard Selling', uom: 'Unit', price_list_rate: 750 }]
+    const result = suggestConvertedItemPrice(itemPrices, { ...candidate, price_list: 'Standard Selling', uom: 'Kg' }, [{ uom: 'Unit', conversion_factor: 1 }, { uom: 'Kg', conversion_factor: 0.1 }], 'Unit')
+    expect(result).toMatchObject({ average: 75, count: 1, samePriceList: true })
+  })
+
+  it('prefers the selected price list and excludes expired, party-specific, batch and invalid-conversion prices', () => {
+    const itemPrices = [
+      { ...candidate, name: 'SAME-LIST', price_list: 'Standard Selling', uom: 'Unit', price_list_rate: 700 },
+      { ...candidate, name: 'OTHER-LIST', price_list: 'Other', uom: 'Unit', price_list_rate: 900 },
+      { ...candidate, name: 'EXPIRED', price_list: 'Standard Selling', uom: 'Unit', price_list_rate: 1, valid_upto: '2026-10-01' },
+      { ...candidate, name: 'PARTY', price_list: 'Standard Selling', uom: 'Unit', price_list_rate: 2, customer: 'Customer A' },
+      { ...candidate, name: 'BATCH', price_list: 'Standard Selling', uom: 'Unit', price_list_rate: 3, batch_no: 'BATCH-1' },
+    ]
+    const result = suggestConvertedItemPrice(itemPrices, { ...candidate, price_list: 'Standard Selling', uom: 'Kg' }, [{ uom: 'Kg', conversion_factor: 0.1 }], 'Unit', '2026-12-03')
+    expect(result).toMatchObject({ average: 70, count: 1, samePriceList: true })
+  })
+
+  it('returns no converted suggestion when either UOM has no valid conversion factor', () => {
+    const itemPrices = [{ ...candidate, name: 'UNIT-PRICE', price_list: 'Standard Selling', uom: 'Unit', price_list_rate: 750 }]
+    expect(suggestConvertedItemPrice(itemPrices, { ...candidate, price_list: 'Standard Selling', uom: 'Kg' }, [], 'Unit')).toBeNull()
   })
 })

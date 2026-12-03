@@ -1,4 +1,4 @@
-import type { ItemPrice } from './types'
+import type { ItemPrice, ItemUom } from './types'
 
 function currencyOf(price: ItemPrice) {
   return price.currency || 'MXN'
@@ -63,6 +63,45 @@ export function suggestComparableItemPrice(prices: PriceCandidate[], candidate: 
   if (!matches.length) return null
   const average = matches.reduce((sum, price) => sum + Number(price.price_list_rate), 0) / matches.length
   return { average, count: matches.length, prices: matches }
+}
+
+/** Suggests a target-UOM rate by converting an active Item Price through the item's stock-UOM factors. */
+export function suggestConvertedItemPrice(prices: ItemPrice[], candidate: ItemPrice, uoms: ItemUom[], stockUom?: string, today = localDateString()) {
+  const factorFor = (uom?: string | null) => {
+    const name = uom || stockUom
+    if (!name || name === stockUom) return 1
+    const factor = Number(uoms.find((row) => row.uom === name)?.conversion_factor)
+    return Number.isFinite(factor) && factor > 0 ? factor : null
+  }
+  const targetFactor = factorFor(candidate.uom)
+  if (targetFactor === null) return null
+
+  const matches = prices.filter((price) => price.item_code === candidate.item_code
+    && price.name !== candidate.name
+    && Boolean(price.buying) === Boolean(candidate.buying)
+    && Boolean(price.selling) === Boolean(candidate.selling)
+    && (price.uom || stockUom || '') !== (candidate.uom || stockUom || '')
+    && (price.currency || 'MXN') === (candidate.currency || 'MXN')
+    && (!price.valid_from || price.valid_from <= today)
+    && (!price.valid_upto || price.valid_upto >= today)
+    && sameOptionalValue(price.customer, candidate.customer)
+    && sameOptionalValue(price.supplier, candidate.supplier)
+    && !price.batch_no
+    && !Number(price.packing_unit ?? 0))
+    .map((price) => {
+      const sourceFactor = factorFor(price.uom)
+      const sourceRate = Number(price.price_list_rate)
+      return sourceFactor !== null && Number.isFinite(sourceRate)
+        ? { price, sourceRate, rate: sourceRate * targetFactor / sourceFactor }
+        : null
+    })
+    .filter((match): match is NonNullable<typeof match> => match !== null)
+
+  const sameList = matches.filter(({ price }) => price.price_list === candidate.price_list)
+  const comparable = sameList.length ? sameList : matches.filter(({ price }) => price.price_list !== candidate.price_list)
+  if (!comparable.length) return null
+  const average = comparable.reduce((sum, match) => sum + match.rate, 0) / comparable.length
+  return { average, count: comparable.length, samePriceList: sameList.length > 0, prices: comparable }
 }
 
 /** Calculates the active average from the opposite transaction type for a comparable item UOM and currency. */

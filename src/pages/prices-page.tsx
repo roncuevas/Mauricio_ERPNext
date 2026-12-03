@@ -11,7 +11,7 @@ import { listAllDocuments } from '../lib/pagination'
 import { deleteItemPriceCatalog, patchItemPriceCatalog } from '../lib/price-cache'
 import { buildVariantTree } from '../lib/variant-cache'
 import { variantSearchScore } from '../components/variant-tree'
-import { averageComparableOppositeTypePrice, calculateGrossMargin, findComparablePurchases, findDuplicateItemPrice, suggestComparableItemPrice } from '../lib/pricing'
+import { averageComparableOppositeTypePrice, calculateGrossMargin, findComparablePurchases, findDuplicateItemPrice, suggestComparableItemPrice, suggestConvertedItemPrice } from '../lib/pricing'
 import { CatalogErrorNotice, CatalogReadinessNotice, catalogErrorMessage } from '../components/catalog-guidance'
 import { PriceFilterSheet } from '../components/price-filter-sheet'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select'
@@ -170,6 +170,7 @@ function PriceEditor({ client, item, price, prices, priceLists, defaultPriceList
   const candidate = { name: price?.name ?? '', item_code: item.name, price_list: priceList.trim(), buying: kind === 'buying' ? 1 : 0, selling: kind === 'selling' ? 1 : 0, uom: uom.trim() || undefined, currency: currency.trim() || 'MXN', customer: kind === 'selling' ? customer.trim() || undefined : undefined, supplier: kind === 'buying' ? supplier.trim() || undefined : undefined, batch_no: price?.batch_no, packing_unit: price?.packing_unit ?? 0, valid_from: price?.valid_from }
   const duplicate = findDuplicateItemPrice(prices, candidate, price?.name, item.stock_uom)
   const suggestion = !price ? suggestComparableItemPrice(prices, candidate, item.stock_uom) : null
+  const convertedSuggestion = !price ? suggestConvertedItemPrice(prices, { ...candidate, price_list_rate: 0 } as ItemPrice, item.uoms ?? [], item.stock_uom) : null
   const oppositeAverage = averageComparableOppositeTypePrice(prices, candidate, item.stock_uom)
   const rateValue = Number(rate)
   const priceDeviation = rate && oppositeAverage && (kind === 'selling' ? rateValue < oppositeAverage.average : rateValue > oppositeAverage.average)
@@ -224,6 +225,7 @@ function PriceEditor({ client, item, price, prices, priceLists, defaultPriceList
       {duplicate && <div className="sm:col-span-2"><Notice>{duplicateMessage(duplicate)}</Notice></div>}
       {priceDeviation && <div className="sm:col-span-2"><Notice tone="warning">{priceDeviation}</Notice></div>}
       {suggestion && <Card className="sm:col-span-2 border-[var(--color-border)] bg-[var(--color-surface-muted)] text-[var(--color-heading)] shadow-none"><CardContent className="grid gap-3 p-3"><p className="text-sm leading-relaxed text-[var(--color-heading)]">{t('pricesPage.priceSuggestion', { amount: money({ ...candidate, price_list_rate: suggestion.average }, 'es'), count: suggestion.count })}</p><Button className="w-fit" type="button" variant="secondary" onClick={() => setRate(String(Number(suggestion.average.toFixed(6))))}>{t('pricesPage.useSuggestion')}</Button></CardContent></Card>}
+      {convertedSuggestion && <Card className="sm:col-span-2 border-[var(--color-border)] bg-[var(--color-surface-muted)] text-[var(--color-heading)] shadow-none"><CardContent className="grid gap-3 p-3"><p className="text-sm leading-relaxed text-[var(--color-heading)]">{t('pricesPage.convertedPriceSuggestion', { amount: money({ ...candidate, price_list_rate: convertedSuggestion.average }, i18n.language), source: convertedSuggestion.prices.map(({ price }) => `${money(price, i18n.language)} / ${price.uom || item.stock_uom || '—'}`).join(', '), target: uom || item.stock_uom || '—', count: convertedSuggestion.count })}</p><Button className="w-fit" type="button" variant="secondary" onClick={() => setRate(String(Number(convertedSuggestion.average.toFixed(6))))}>{t('pricesPage.useSuggestion')}</Button></CardContent></Card>}
       <details className="price-editor-advanced sm:col-span-2" open={Boolean(price && (price.uom || price.customer || price.supplier))}>
         <summary>{t('catalogGuidance.applicability')}{uom && <span className="ml-2 font-normal text-[var(--color-muted)]">· {uom}</span>}</summary>
         <p className="muted mt-2">{t('catalogGuidance.applicabilityHint')}</p>

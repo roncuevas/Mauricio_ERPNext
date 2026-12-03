@@ -1232,6 +1232,7 @@ export default interface Resources {
       "priceListsError": "No se pudieron cargar las listas de precios; solo se conservará la lista actual del registro.",
       "priceRequired": "Precio *",
       "priceSuggestion": "Promedio de {{count}} precio(s) activos en otras listas con la misma UOM, moneda y contexto: {{amount}}.",
+      "convertedPriceSuggestion": "Precio convertido desde {{count}} precio(s) activo(s) en otra UOM a {{target}}: {{amount}}. Referencia(s): {{source}}.",
       "productNotFound": "No se encontró el producto en la caché de Variantes.",
       "purchaseAboveSalesAverage": "El precio de compra {{price}} supera el promedio de venta {{average}} ({{count}} referencias vigentes).",
       "refresh": "Refrescar precios",
