@@ -4,6 +4,7 @@ import { Tabs, TabsList, TabsTrigger } from './ui/tabs'
 import { featureFlags } from '../lib/feature-flags'
 import { usePermissions } from './permissions-provider'
 import { canVisitRoute } from '../lib/permissions'
+import { catalogTabHref } from '../lib/catalog-navigation'
 
 type WorkspaceTab = { value: string; labelKey: string; descriptionKey?: string; to: string; matches: (pathname: string) => boolean }
 type Workspace = { id: string; labelKey: string; descriptionKey: string; tabs: WorkspaceTab[] }
@@ -49,7 +50,6 @@ export function WorkspaceNavigation() {
   const translate = (key: string) => String((t as unknown as (key: string) => unknown)(key))
   const location = useLocation()
   const navigate = useNavigate()
-  const catalogSearch = ['/items', '/prices'].includes(location.pathname) ? new URLSearchParams(location.search).get('search') : null
   const workspace = workspaces.find((candidate) => candidate.tabs.some((tab) => tab.matches(location.pathname)))
   const tabs = workspace?.tabs.filter((tab) => snapshot && canVisitRoute(snapshot, tab.to)) ?? []
   if (!workspace || tabs.length < 2) return null
@@ -64,7 +64,7 @@ export function WorkspaceNavigation() {
       <span className="workspace-navigation-hint text-xs text-[var(--color-muted)]">{t('navigation.lazyLoading')}</span>
     </div>
     <div className="workspace-navigation-tabs">
-      <Tabs value={activeTab.value} onValueChange={(value) => { const tab = tabs.find((candidate) => candidate.value === value); if (tab && tab.value !== activeTab.value) navigate(catalogSearch && ['/items', '/prices'].includes(tab.to) ? `${tab.to}?search=${encodeURIComponent(catalogSearch)}` : tab.to) }}>
+      <Tabs value={activeTab.value} onValueChange={(value) => { const tab = tabs.find((candidate) => candidate.value === value); if (tab && tab.value !== activeTab.value) navigate(catalogTabHref(location.pathname, location.search, tab.to)) }}>
         <TabsList aria-label={t('navigation.currentSection', { section: translate(workspace.labelKey) })} className="workspace-navigation-tab-list">
           {tabs.map((tab) => <TabsTrigger key={tab.value} value={tab.value} className="workspace-navigation-tab whitespace-nowrap">{translate(tab.labelKey)}</TabsTrigger>)}
         </TabsList>

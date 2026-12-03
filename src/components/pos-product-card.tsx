@@ -1,7 +1,9 @@
 import { formatMoney } from '../lib/pos'
+import { BookOpenCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import type { CachedItem } from '../lib/types'
 import { Link } from 'react-router-dom'
+import { ButtonLink } from './ui'
 import { stockLevel } from '../lib/pos-catalog'
 import { ProductImage } from './product-image'
 import type { createErpNextClient } from '../lib/erpnext'
@@ -25,7 +27,12 @@ export function PosProductCard({ item, price, priceLabel, priceHref, currency, q
     </button>
     {!isTemplate && <div className="pos-product-stepper" aria-label={t('pos.product.quantity', { title })}><button type="button" onClick={onDecrease} disabled={quantity <= 0} aria-label={t('pos.product.remove', { title })}>−</button><span aria-live="polite">{quantity}</span><button type="button" onClick={onAdd} aria-label={t('pos.product.add', { title })}>+</button></div>}
     <div className="pos-product-links">
-      <ErpNextDocumentLink client={client} doctype="Item" name={item.name} />
+      <div className="flex items-center gap-1.5">
+        <ErpNextDocumentLink client={client} doctype="Item" name={item.name} />
+        <ButtonLink to={`/items?search=${encodeURIComponent(item.name)}`} size="icon" variant="secondary" aria-label={t('pos.products.viewInCatalog', { name: title, defaultValue: `Ver ${title} en el catálogo` })} title={t('pos.products.viewInCatalog', { name: title, defaultValue: `Ver ${title} en el catálogo` })}>
+          <BookOpenCheck aria-hidden="true" />
+        </ButtonLink>
+      </div>
       {otherUoms && <button type="button" className="pos-product-price-link" onClick={onOpenTemplate} aria-label={t('pos.product.otherUomFor', { title })}>{t('pos.product.otherUom')}</button>}
       {priceHref && <Link className="pos-product-price-link" to={priceHref} onClick={(event) => event.stopPropagation()} aria-label={t('pos.product.viewPrices', { title })}>{t('pos.product.viewPricesShort')}</Link>}
     </div>
