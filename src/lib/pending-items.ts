@@ -165,10 +165,10 @@ export function findPendingItems(items: VariantItem[], prices: ItemPrice[], list
   items.forEach((item) => { if (item.variant_of) children.set(item.variant_of, (children.get(item.variant_of) ?? 0) + 1) })
   const pricesByItem = new Map<string, ItemPrice[]>()
   prices.forEach((price) => {
-    if (!price.item_code || !isGeneralPrice(price) || !activePrice(price, today)) return
+    if (!price.item_code || price.batch_no?.trim() || !activePrice(price, today)) return
     pricesByItem.set(price.item_code, [...(pricesByItem.get(price.item_code) ?? []), price])
   })
-  const hasPrice = (itemCode: string, kind: PendingPriceKind) => (pricesByItem.get(itemCode) ?? []).some((price) => isFlagSet(price[kind]) && price.price_list === lists[kind])
+  const hasPrice = (itemCode: string, kind: PendingPriceKind) => (pricesByItem.get(itemCode) ?? []).some((price) => isFlagSet(price[kind]) && price.price_list === lists[kind] && (kind === 'buying' || isGeneralPrice(price)))
   const pending: PendingItem[] = []
   for (const item of items) {
     if (!notDisabled(item.disabled)) continue

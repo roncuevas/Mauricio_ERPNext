@@ -33,10 +33,19 @@ describe('findPendingItems', () => {
 
   const lists = { buying: 'Standard Buying', selling: 'Standard Selling' }
 
-  it('ignores customer, supplier and batch prices like ERPNext without a party', () => {
+  it('counts a supplier-specific buying price but requires general selling and non-batch prices', () => {
     const target = item('target')
     const prices = [price('target', 'Standard Buying', 'buying', { supplier: 'SUP-1' }), price('target', 'Standard Selling', 'selling', { customer: 'CUST-1' }), price('target', 'Standard Selling', 'selling', { name: 'batch', batch_no: 'B-1' })]
-    expect(findPendingItems([target], prices, lists)[0].missingPrices).toEqual(['buying', 'selling'])
+    expect(findPendingItems([target], prices, lists)[0].missingPrices).toEqual(['selling'])
+  })
+
+  it('counts a supplier-specific buying price inherited from the template', () => {
+    const template = item('template', { has_variants: 1 })
+    const variant = item('variant', { variant_of: 'template' })
+    const prices = [price('template', 'Standard Buying', 'buying', { supplier: 'SUP-1' })]
+    expect(findPendingItems([template, variant], prices, lists)).toEqual([
+      { item: variant, kind: 'variant', missingPrices: ['selling'], inheritedPrices: ['buying'] },
+    ])
   })
 
   it('only asks for the prices an item is used for', () => {
