@@ -21,7 +21,7 @@ function itemUoms(item: CachedItem): ItemUom[] {
   return values.filter((uom, index, all) => uom.uom && all.findIndex((candidate) => candidate.uom === uom.uom) === index)
 }
 
-export function PosVariantSheet({ template, variants: allVariants, hideUnavailable = false, prices, priceList, currency, cartLines, open, loading, error, onClose, onAdd, onMissingPrice, resolvePrice }: { template: CachedItem | null; variants: CachedItem[]; hideUnavailable?: boolean; prices: ItemPrice[]; priceList?: string; currency: string; cartLines: PosCartLine[]; open: boolean; loading?: boolean; error?: string; onClose: () => void; onAdd: (item: CachedItem, uom: ItemUom, rate: number) => void; onMissingPrice?: (item: CachedItem, uom: ItemUom) => void; resolvePrice?: (item: CachedItem, uom: ItemUom) => Promise<number | null> }) {
+export function PosVariantSheet({ template, variants: allVariants, hideUnavailable = false, prices, priceList, priceNotUomDependent, currency, cartLines, open, loading, error, onClose, onAdd, onMissingPrice, resolvePrice }: { template: CachedItem | null; variants: CachedItem[]; hideUnavailable?: boolean; prices: ItemPrice[]; priceList?: string; priceNotUomDependent?: boolean; currency: string; cartLines: PosCartLine[]; open: boolean; loading?: boolean; error?: string; onClose: () => void; onAdd: (item: CachedItem, uom: ItemUom, rate: number) => void; onMissingPrice?: (item: CachedItem, uom: ItemUom) => void; resolvePrice?: (item: CachedItem, uom: ItemUom) => Promise<number | null> }) {
   const { t } = useTranslation()
   const variants = useMemo(() => allVariants.filter((item) => isAvailableForSale(item, hideUnavailable)), [allVariants, hideUnavailable])
   const [selectedName, setSelectedName] = useState('')
@@ -37,7 +37,7 @@ export function PosVariantSheet({ template, variants: allVariants, hideUnavailab
   const cartItemCodes = useMemo(() => new Set(cartLines.filter((line) => line.qty > 0).map((line) => line.itemCode)), [cartLines])
   const uoms = useMemo(() => selected ? itemUoms(selected) : [], [selected])
   const selectedUomRow = uoms.find((uom) => uom.uom === selectedUom) ?? uoms[0]
-  const price = selected && selectedUomRow ? posPriceForUom(selected, selectedUomRow, prices, priceList) : null
+  const price = selected && selectedUomRow ? posPriceForUom(selected, selectedUomRow, prices, priceList, priceNotUomDependent) : null
   const [resolvedPrice, setResolvedPrice] = useState<number | null | undefined>(undefined)
   const effectivePrice = price ?? resolvedPrice ?? null
 
@@ -73,7 +73,7 @@ export function PosVariantSheet({ template, variants: allVariants, hideUnavailab
             const { label, details } = variantDisplay(template, item)
             const rowUoms = itemUoms(item)
             const rowUom = rowUoms.find((uom) => uom.uom === item.sales_uom) ?? rowUoms[0]
-            const rowPrice = rowUom ? posPriceForUom(item, rowUom, prices, priceList) : null
+            const rowPrice = rowUom ? posPriceForUom(item, rowUom, prices, priceList, priceNotUomDependent) : null
             const level = stockLevel(item)
             return <RadioGroupPrimitive.Item key={item.name} value={item.name} className="pos-variant-option" title={item.item_name || item.name}>
               <span className="pos-variant-check" aria-hidden="true"><RadioGroupPrimitive.Indicator><Check /></RadioGroupPrimitive.Indicator></span>

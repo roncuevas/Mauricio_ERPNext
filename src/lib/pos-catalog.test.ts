@@ -26,9 +26,22 @@ describe('POS catalog helpers', () => {
 
   it('converts the stock-UOM price when a UOM has no Item Price, like ERPNext POS get_items', () => {
     const stockPrice = [{ name: 'P1', item_code: 'ITEM-1', selling: 1, price_list_rate: 30, uom: 'Kg' }]
-    expect(posPriceForUom(item, { uom: 'Bulto', conversion_factor: 20 }, stockPrice)).toBe(600)
-    expect(posPriceForUom(item, { uom: 'Bulto', conversion_factor: 20 }, [...stockPrice, { name: 'P2', item_code: 'ITEM-1', selling: 1, price_list_rate: 550, uom: 'Bulto' }])).toBe(550)
+    expect(posPriceForUom(item, { uom: 'Bulto', conversion_factor: 20 }, stockPrice, undefined, false)).toBe(600)
+    expect(posPriceForUom(item, { uom: 'Bulto', conversion_factor: 20 }, stockPrice, undefined, true)).toBe(30)
+    expect(posPriceForUom(item, { uom: 'Bulto', conversion_factor: 20 }, stockPrice)).toBeNull()
+    expect(posPriceForUom(item, { uom: 'Bulto', conversion_factor: 20 }, [...stockPrice, { name: 'P2', item_code: 'ITEM-1', selling: 1, price_list_rate: 550, uom: 'Bulto' }], undefined, false)).toBe(550)
+    expect(posPriceForUom(item, { uom: 'Bulto', conversion_factor: 0 }, stockPrice, undefined, false)).toBeNull()
     expect(posPriceForUom(item, { uom: 'Bulto', conversion_factor: 20 }, [])).toBeNull()
+  })
+
+  it('does not reuse an explicit price for a different UOM as the stock-UOM price', () => {
+    const prices = [{ name: 'P1', item_code: 'ITEM-1', selling: 1, price_list: 'Standard Selling', price_list_rate: 750, uom: 'Unit' }]
+    const packageItem = { ...item, sales_uom: 'Unit', uoms: [{ uom: 'Kg', conversion_factor: 1 }, { uom: 'Unit', conversion_factor: 10 }] }
+
+    expect(priceForUom(packageItem, 'Unit', prices)).toBe(750)
+    expect(priceForUom(packageItem, 'Kg', prices)).toBe(0)
+    expect(posPriceForUom(packageItem, { uom: 'Kg', conversion_factor: 1 }, prices, 'Standard Selling', false)).toBeNull()
+    expect(posPriceForUom(packageItem, { uom: 'Unit', conversion_factor: 10 }, prices, 'Standard Selling', false)).toBe(750)
   })
 
   it('hides only stock items without stock when hide_unavailable_items is on', () => {

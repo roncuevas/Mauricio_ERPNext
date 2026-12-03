@@ -119,6 +119,7 @@ export type PriceList = {
   selling?: number | boolean
   buying?: number | boolean
   enabled?: number | boolean
+  price_not_uom_dependent?: number | boolean
 }
 
 export type Supplier = {

@@ -333,7 +333,7 @@ async function refreshPrices(client: ErpNextClient, profileId: string, onProgres
 }
 
 async function refreshPriceLists(client: ErpNextClient, profileId: string) {
-  const lists = (await client.listDocuments<PriceList>('Price List', { fields: ['name', 'selling', 'buying', 'enabled'], pageLength: 500, orderBy: 'name asc' })).data
+  const lists = (await client.listDocuments<PriceList>('Price List', { fields: ['name', 'selling', 'buying', 'enabled', 'price_not_uom_dependent'], pageLength: 500, orderBy: 'name asc' })).data
   return priceListStore.write({ profileId, updatedAt: now(), data: { lists } })
 }
 

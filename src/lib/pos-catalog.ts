@@ -67,7 +67,7 @@ export function priceForUomFromIndex(item: CachedItem, uom: string, index: Price
 function priceForUomFromMatches(item: CachedItem, uom: string, matches: ItemPrice[]) {
   const exact = matches.find((price) => (price.uom || item.stock_uom) === uom)
   if (exact) return Number(exact.price_list_rate ?? 0)
-  if (uom === item.stock_uom) return Number(matches.find((price) => !price.uom)?.price_list_rate ?? matches[0]?.price_list_rate ?? 0)
+  if (uom === item.stock_uom) return Number(matches.find((price) => !price.uom)?.price_list_rate ?? 0)
   return 0
 }
 
@@ -80,11 +80,14 @@ export function sellablePrice(price: number) {
  * Mirrors ERPNext v16 POS `get_items`: use the Item Price for the requested UOM, otherwise convert the
  * stock-UOM price with the UOM's conversion factor.
  */
-export function posPriceForUom(item: CachedItem, uom: ItemUom, prices: ItemPrice[], priceList?: string) {
+export function posPriceForUom(item: CachedItem, uom: ItemUom, prices: ItemPrice[], priceList?: string, priceNotUomDependent?: boolean) {
   const exact = sellablePrice(priceForUom(item, uom.uom, prices, priceList))
   if (exact !== null || !item.stock_uom || uom.uom === item.stock_uom) return exact
   const stockPrice = sellablePrice(priceForUom(item, item.stock_uom, prices, priceList))
-  return stockPrice === null ? null : stockPrice * Number(uom.conversion_factor || 1)
+  if (stockPrice === null || priceNotUomDependent === undefined) return null
+  if (priceNotUomDependent) return stockPrice
+  const conversionFactor = Number(uom.conversion_factor)
+  return Number.isFinite(conversionFactor) && conversionFactor > 0 ? stockPrice * conversionFactor : null
 }
 
 /** ERPNext's hide_unavailable_items keeps non-stock items and drops stock items without stock in the profile warehouse. */
