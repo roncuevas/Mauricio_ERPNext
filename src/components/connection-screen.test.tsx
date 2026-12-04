@@ -209,16 +209,27 @@ describe('ConnectionScreen', () => {
     expect(notices()).toContain(t('connection.invalidLink'))
     await type(byLabel(t('connection.linkLabel')), link)
     await click(button(t('connection.importButton'))[0])
-    expect(byLabel(t('connection.url')).value).toBe(centro.baseUrl)
     expect(notices()).toContain(t('connection.sharedLinkImported'))
+    expect(byLabel(t('connection.newLocalPassword'))).toBeTruthy()
+    const detailsToggle = button(t('connection.reviewImported'))[0]
+    expect(detailsToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(Array.from(container.querySelectorAll('label')).some((label) => label.textContent?.trim() === t('connection.url'))).toBe(false)
+    await click(detailsToggle)
+    expect(detailsToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(byLabel(t('connection.url')).value).toBe(centro.baseUrl)
+    expect(byLabel(t('connection.apiKey')).value).toBe(centro.apiKey)
   })
 
   it('opens a shared link from the address bar as a prefilled new connection', async () => {
     window.history.replaceState({}, '', `/#share=${btoa(JSON.stringify({ baseUrl: norte.baseUrl, apiKey: norte.apiKey, apiSecret: norte.apiSecret, label: norte.label }))}`)
     await render(stored)
     expect(container.querySelector('h1')?.textContent).toBe(t('connection.connect'))
-    expect(byLabel(t('connection.apiKey')).value).toBe(norte.apiKey)
     expect(notices()).toContain(t('connection.sharedLinkWarning'))
+    const detailsToggle = button(t('connection.reviewImported'))[0]
+    expect(detailsToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(Array.from(container.querySelectorAll('label')).some((label) => label.textContent?.trim() === t('connection.apiKey'))).toBe(false)
+    await click(detailsToggle)
+    expect(byLabel(t('connection.apiKey')).value).toBe(norte.apiKey)
     expect(window.location.hash).toBe('')
   })
 

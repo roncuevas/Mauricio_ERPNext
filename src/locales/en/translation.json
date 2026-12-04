@@ -109,7 +109,7 @@
     "cancelImport": "Cancel link import",
     "linkLabel": "Credential link",
     "linkPlaceholder": "Paste the full link here",
-    "importButton": "Import link",
+    "reviewImported": "Review imported configuration", "importButton": "Import link",
     "shareProfile": "Share profile",
     "deleteProfile": "Delete profile",
     "copyShare": "Decrypt and copy link",

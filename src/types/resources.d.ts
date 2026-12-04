@@ -300,6 +300,7 @@ export default interface Resources {
       },
       "importButton": "Importar link",
       "importLink": "Importar desde link",
+      "reviewImported": "Revisar configuración importada",
       "invalidLink": "Pega un enlace de credenciales válido.",
       "linkLabel": "Link de credenciales",
       "linkPlaceholder": "Pega aquí el link completo",

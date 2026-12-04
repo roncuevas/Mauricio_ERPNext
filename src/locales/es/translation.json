@@ -109,7 +109,7 @@
     "cancelImport": "Cancelar importar desde link",
     "linkLabel": "Link de credenciales",
     "linkPlaceholder": "Pega aquí el link completo",
-    "importButton": "Importar link",
+    "reviewImported": "Revisar configuración importada", "importButton": "Importar link",
     "shareProfile": "Compartir perfil",
     "deleteProfile": "Eliminar perfil",
     "copyShare": "Desencriptar y copiar enlace",

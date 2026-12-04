@@ -490,6 +490,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .connection-import-panel { display: grid; gap: .75rem; margin-bottom: 1.25rem; border: 1px solid var(--color-border-subtle); border-radius: .75rem; background: var(--color-surface-muted); padding: .85rem; }
 .connection-import-panel p { margin: 0; color: var(--color-muted); font-size: .72rem; line-height: 1.4; }
 .connection-import-panel .button { width: 100%; }
+.connection-imported-details { display: grid; gap: .75rem; }
+.connection-imported-details-trigger { width: 100%; justify-content: space-between; }
+.connection-imported-details-trigger svg { width: 1rem; height: 1rem; color: var(--color-muted); transition: transform .16s ease; }
+.connection-imported-details-trigger[data-state="open"] svg { transform: rotate(180deg); }
+.connection-imported-details-panel { display: grid; gap: 1rem; border-top: 1px solid var(--color-border-subtle); padding-top: .9rem; }
 .connection-profile-card { min-width: 0; }
 .connection-profiles { display: grid; gap: .55rem; margin-bottom: 1.1rem; }
 .connection-profiles > .field-label { margin: 0; }

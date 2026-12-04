@@ -8,7 +8,7 @@ import { clearProfileData } from '../lib/profile-data'
 import { verifyConnection } from '../lib/erpnext'
 import { PasswordInput } from './password-input'
 import { useConfirmDialog } from './confirm-dialog'
-import { Check, Share2, Trash2, HardDrive } from 'lucide-react'
+import { Check, ChevronDown, Share2, Trash2, HardDrive } from 'lucide-react'
 import { buildShareUrl, clearSharedConnectionParams, readSharedConnection, readSharedConnectionFromLink } from '../lib/share-link'
 import { readLastProfileId, rememberProfileUserName, removeProfile, writeLastProfileId, writeProfiles } from '../lib/storage'
 import type { ConnectionProfile, StoredProfile } from '../lib/types'
@@ -71,6 +71,8 @@ export function ConnectionScreen({ profiles, onUnlock, onProfilesChange }: { pro
   const [mode, setMode] = useState<'new' | 'unlock' | 'share'>(initialProfile ? 'unlock' : 'new')
   const [shareNotice, setShareNotice] = useState('')
   const [showImport, setShowImport] = useState(false)
+  const [importedConnection, setImportedConnection] = useState(Boolean(shared))
+  const [showImportedDetails, setShowImportedDetails] = useState(false)
   const [importLink, setImportLink] = useState('')
 
   useEffect(() => {
@@ -115,9 +117,12 @@ export function ConnectionScreen({ profiles, onUnlock, onProfilesChange }: { pro
     }
     setSelected(null)
     setMode('new')
+    setImportedConnection(true)
+    setShowImportedDetails(false)
     setForm({ label: imported.label, baseUrl: imported.baseUrl, apiKey: imported.apiKey, apiSecret: imported.apiSecret, passphrase: '' })
     setShowImport(false)
     setShareNotice(t('connection.sharedLinkImported'))
+    focusPassword()
   }
 
   async function deleteProfile(profile: StoredProfile) {
@@ -141,6 +146,8 @@ export function ConnectionScreen({ profiles, onUnlock, onProfilesChange }: { pro
     setShareNotice('')
     setError('')
     setShowImport(false)
+    setImportedConnection(false)
+    setShowImportedDetails(false)
     updateForm({ passphrase: '' })
   }
 
@@ -152,6 +159,8 @@ export function ConnectionScreen({ profiles, onUnlock, onProfilesChange }: { pro
     setShareNotice('')
     setError('')
     setShowImport(importing)
+    setImportedConnection(false)
+    setShowImportedDetails(false)
   }
 
   const savedProfile = mode !== 'new' ? selected : null
@@ -159,6 +168,15 @@ export function ConnectionScreen({ profiles, onUnlock, onProfilesChange }: { pro
   const id = (name: string) => `${fieldId}-${name}`
   const heading = mode === 'unlock' ? t('connection.unlock') : mode === 'share' ? t('connection.share') : t('connection.connect')
   const updateForm = (patch: Partial<ConnectionFormState>) => setForm((current) => ({ ...current, ...patch }))
+  const connectionFields = <>
+    <Field><FieldLabel htmlFor={id('label')}>{t('connection.profileName')}</FieldLabel><Input id={id('label')} value={form.label} onChange={(e) => updateForm({ label: e.target.value })} placeholder={t('connection.profilePlaceholder')} /></Field>
+    <Field><FieldLabel htmlFor={id('url')}>{t('connection.url')}</FieldLabel><Input id={id('url')} type="url" value={form.baseUrl} onChange={(e) => updateForm({ baseUrl: e.target.value })} placeholder={t('connection.urlPlaceholder')} required /></Field>
+    <Field><FieldLabel htmlFor={id('api-key')}>{t('connection.apiKey')}</FieldLabel><Input id={id('api-key')} value={form.apiKey} onChange={(e) => updateForm({ apiKey: e.target.value })} required autoComplete="off" /></Field>
+    <Field><FieldLabel htmlFor={id('api-secret')}>{t('connection.apiSecret')}</FieldLabel><PasswordInput id={id('api-secret')} value={form.apiSecret} onChange={(e) => updateForm({ apiSecret: e.target.value })} required autoComplete="off" /></Field>
+    <ApiKeyHelp baseUrl={form.baseUrl} />
+  </>
+  const passwordField = <Field><FieldLabel htmlFor={id('new-password')}>{t('connection.newLocalPassword')}</FieldLabel><PasswordInput id={id('new-password')} autoFocus={importedConnection} value={form.passphrase} onChange={(e) => updateForm({ passphrase: e.target.value })} minLength={8} required autoComplete="new-password" aria-describedby={id('password-hint')} /><PasswordHint id={id('password-hint')} length={form.passphrase.length} /></Field>
+  const connectButton = <Button type="submit" disabled={busy}>{busy ? <><Spinner /> {t('connection.verify.checking')}</> : t('connection.encryptConnect')}</Button>
 
   return (
     <main className="connection-screen flex min-h-screen items-center justify-center p-4 sm:p-6">
@@ -190,7 +208,14 @@ export function ConnectionScreen({ profiles, onUnlock, onProfilesChange }: { pro
           {error && <div className="connection-notice"><Notice>{error}</Notice></div>}
           {shareNotice && <div className="connection-notice"><Notice tone="warning">{shareNotice}</Notice></div>}
           <form ref={formRef} className="connection-form" onSubmit={submit}>
-            {savedProfile ? <><Field><FieldLabel htmlFor={id('password')}>{t('connection.localPassword')}</FieldLabel><PasswordInput id={id('password')} key={mode} autoFocus autoComplete="current-password" value={form.passphrase} onChange={(e) => updateForm({ passphrase: e.target.value })} minLength={8} required aria-describedby={mode === 'share' ? id('share-hint') : undefined} />{mode === 'share' && <FieldDescription id={id('share-hint')} className="connection-share-hint"><Share2 aria-hidden="true" /> {t('connection.shareHint', { label: savedProfile.label })}</FieldDescription>}</Field><Button type="submit" disabled={busy}>{busy ? <Spinner /> : mode === 'share' ? t('connection.copyShare') : t('connection.unlockButton')}</Button></> : <><Field><FieldLabel htmlFor={id('label')}>{t('connection.profileName')}</FieldLabel><Input id={id('label')} value={form.label} onChange={(e) => updateForm({ label: e.target.value })} placeholder={t('connection.profilePlaceholder')} /></Field><Field><FieldLabel htmlFor={id('url')}>{t('connection.url')}</FieldLabel><Input id={id('url')} type="url" value={form.baseUrl} onChange={(e) => updateForm({ baseUrl: e.target.value })} placeholder={t('connection.urlPlaceholder')} required /></Field><Field><FieldLabel htmlFor={id('api-key')}>{t('connection.apiKey')}</FieldLabel><Input id={id('api-key')} value={form.apiKey} onChange={(e) => updateForm({ apiKey: e.target.value })} required autoComplete="off" /></Field><Field><FieldLabel htmlFor={id('api-secret')}>{t('connection.apiSecret')}</FieldLabel><PasswordInput id={id('api-secret')} value={form.apiSecret} onChange={(e) => updateForm({ apiSecret: e.target.value })} required autoComplete="off" /></Field><ApiKeyHelp baseUrl={form.baseUrl} /><Field><FieldLabel htmlFor={id('new-password')}>{t('connection.newLocalPassword')}</FieldLabel><PasswordInput id={id('new-password')} value={form.passphrase} onChange={(e) => updateForm({ passphrase: e.target.value })} minLength={8} required autoComplete="new-password" aria-describedby={id('password-hint')} /><PasswordHint id={id('password-hint')} length={form.passphrase.length} /></Field><Button type="submit" disabled={busy}>{busy ? <><Spinner /> {t('connection.verify.checking')}</> : t('connection.encryptConnect')}</Button></>}
+            {savedProfile ? <><Field><FieldLabel htmlFor={id('password')}>{t('connection.localPassword')}</FieldLabel><PasswordInput id={id('password')} key={mode} autoFocus autoComplete="current-password" value={form.passphrase} onChange={(e) => updateForm({ passphrase: e.target.value })} minLength={8} required aria-describedby={mode === 'share' ? id('share-hint') : undefined} />{mode === 'share' && <FieldDescription id={id('share-hint')} className="connection-share-hint"><Share2 aria-hidden="true" /> {t('connection.shareHint', { label: savedProfile.label })}</FieldDescription>}</Field><Button type="submit" disabled={busy}>{busy ? <Spinner /> : mode === 'share' ? t('connection.copyShare') : t('connection.unlockButton')}</Button></> : importedConnection ? <>
+              {passwordField}
+              {connectButton}
+              <Collapsible className="connection-imported-details" open={showImportedDetails} onOpenChange={setShowImportedDetails}>
+                <CollapsibleTrigger asChild><Button type="button" variant="secondary" className="connection-imported-details-trigger" aria-expanded={showImportedDetails}><span>{t('connection.reviewImported')}</span><ChevronDown aria-hidden="true" /></Button></CollapsibleTrigger>
+                <CollapsibleContent className="connection-imported-details-panel">{connectionFields}</CollapsibleContent>
+              </Collapsible>
+            </> : <>{connectionFields}{passwordField}{connectButton}</>}
           </form>
           <div className="connection-alt-actions">
             {mode === 'share' && savedProfile && <Button type="button" variant="link" onClick={() => chooseProfile(savedProfile)}>{t('common.cancel')}</Button>}
