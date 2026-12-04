@@ -52,7 +52,7 @@ export function ItemEditorPage({ client, profileId }: { client: Client; profileI
   const createdItemRef = useRef<CachedItem | null>(null)
   const [createdItem, setCreatedItem] = useState<CachedItem | null>(null)
   const meta = useQuery({ queryKey: queryKeys.metadata.doctype(profileId, 'Item'), queryFn: () => client.getDocTypeMeta('Item') })
-  const basicFieldNames = ['item_code', 'item_name', 'item_group', 'stock_uom']
+  const basicFieldNames = ['item_code', 'item_name', 'brand', 'item_group', 'stock_uom']
 
   if (createdItem) return <section><PageHeader title={t('editorsPage.createdTitle')} description={t('editorsPage.createdDescription', { name: createdItem.item_name || createdItem.name })} /><div className="card flex flex-wrap items-center justify-between gap-4 p-5"><div><ErpNextDocumentLink client={client} doctype="Item" name={createdItem.name} /><strong>{createdItem.item_name || createdItem.name}</strong><p className="muted">{createdItem.name}</p></div><div className="flex flex-wrap gap-2"><ButtonLink to={`/prices/manage/${encodeURIComponent(createdItem.name)}?returnTo=%2Fitems`}>{t('editorsPage.addPrice')}</ButtonLink><ButtonLink variant="secondary" to="/items">{t('editorsPage.backToProducts')}</ButtonLink></div></div></section>
 

@@ -4,7 +4,7 @@ import type { ManagedCacheId } from './cache-manager'
 // These are the top-level documents owned by the app's screens. Child-table
 // access is evaluated by Frappe through the parent document.
 export const permissionDocTypes = [
-  'Item', 'Item Price', 'Price List', 'Bin', 'Warehouse', 'Company', 'Supplier', 'Customer',
+  'Item', 'Item Price', 'Price List', 'Bin', 'Warehouse', 'Company', 'Supplier', 'Brand', 'Customer',
   'Sales Invoice', 'POS Invoice', 'POS Profile', 'POS Opening Entry', 'POS Closing Entry',
   'Sales Order', 'Quotation', 'Purchase Receipt', 'Stock Reconciliation', 'DocType',
 ] as const
@@ -24,7 +24,9 @@ export function readStoredPermissions(profileId: string): { snapshot: Permission
     const stored = JSON.parse(localStorage.getItem(storedPermissionKey(profileId)) ?? 'null')
     const snapshot = stored?.snapshot
     if (stored?.version !== 1 || typeof stored.cacheScope !== 'string' || !stored.cacheScope.startsWith(`${profileId}::permission-cache::`) || typeof snapshot?.user !== 'string' || !snapshot.user || typeof snapshot.checkedAt !== 'string' || !Number.isFinite(Date.parse(snapshot.checkedAt))) return null
-    if (!snapshot.grants || permissionDocTypes.some((doctype) => permissionActions.some((action) => typeof snapshot.grants[doctype]?.[action] !== 'boolean'))) return null
+    // New doctypes are denied until an explicit permission refresh, while previously verified snapshots remain reusable on login.
+    const previouslySupportedDocTypes = permissionDocTypes.filter((doctype) => doctype !== 'Brand')
+    if (!snapshot.grants || previouslySupportedDocTypes.some((doctype) => permissionActions.some((action) => typeof snapshot.grants[doctype]?.[action] !== 'boolean'))) return null
     return { snapshot, cacheScope: stored.cacheScope }
   } catch { return null }
 }
@@ -71,6 +73,7 @@ export function routeRequirements(path: string): readonly Requirement[] {
   if (path === '/stock/reconciliation') return [['Stock Reconciliation', 'create']]
   if (path === '/stock' || path.startsWith('/stock/')) return [['Bin', 'read'], ['Warehouse', 'read']]
   if (path === '/suppliers') return [['Supplier', 'read']]
+  if (path === '/brands') return [['Brand', 'read']]
   if (path === '/doctypes') return [['DocType', 'read']]
   if (path === '/pos/turnos') return [['POS Opening Entry', 'read'], ['POS Profile', 'read']]
   if (path === '/pos/ventas/nueva') return [['Sales Order', 'create']]
@@ -102,7 +105,7 @@ export function routeDocument(path: string): { doctype: string; name: string } |
 
 const cacheReadRequirements: Record<ManagedCacheId, readonly string[]> = {
   products: ['Item'], variants: ['Item'], uom: ['Item'], prices: ['Item Price'], priceLists: ['Price List'],
-  stock: ['Bin', 'Warehouse', 'Company'], suppliers: ['Supplier'], customers: ['Customer'], doctypes: ['DocType'],
+  stock: ['Bin', 'Warehouse', 'Company'], suppliers: ['Supplier'], brands: ['Brand'], customers: ['Customer'], doctypes: ['DocType'],
   salesOrders: ['Sales Order'], posContext: ['POS Profile'], shifts: ['POS Opening Entry', 'POS Profile'], quotations: ['Quotation'],
 }
 

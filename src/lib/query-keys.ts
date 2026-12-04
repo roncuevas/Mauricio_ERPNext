@@ -6,6 +6,7 @@ export const queryKeys = {
     priceListCache: (profileId: string) => ['price-list-cache-snapshot', profileId] as const,
     stock: (profileId: string) => ['stock-catalog', profileId] as const,
     supplier: (profileId: string) => ['supplier-catalog', profileId] as const,
+    brand: (profileId: string) => ['brand-catalog', profileId] as const,
     doctype: (profileId: string) => ['doctype-catalog', profileId] as const,
   },
   metadata: {

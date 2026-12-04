@@ -7,6 +7,7 @@ import { readVariantCatalog, writeVariantCatalog, mergeItemUoms } from './varian
 import { readUomCatalog, writeUomCatalog } from './uom-cache'
 import { readStockCache, writeStockCache } from './stock-cache'
 import { readSupplierCatalog, writeSupplierCatalog } from './supplier-cache'
+import { brandListFields, readBrandCatalog, writeBrandCatalog } from './brand-cache'
 import { readDocTypeCatalog, writeDocTypeCatalog } from './doctype-cache'
 import { readCustomerCatalog, readSalesOrderCatalog, upsertSalesOrderBucket, writeCustomerCatalog, writeSalesOrderCatalog } from './sales-order-cache'
 import { loadStockData } from './stock'
@@ -15,11 +16,11 @@ import { normalizeSalesOrder } from './sales-orders'
 import { latestModified, mergeIncrementalRows } from './incremental-sync'
 import { CACHE_TTL_MS, getCacheStatus, type CacheKind, type CacheStatus } from './cache-policy'
 import { queryKeys } from './query-keys'
-import type { CachedItem, CustomerSummary, DocTypeCatalogCache, ItemCatalogCache, ItemPrice, ItemPriceCatalogCache, PosOpeningEntry, PosPaymentMethod, PosProfile, PosTaxTemplate, PriceList, QuotationSummary, SalesOrderCatalogCache, SalesOrderSummary, StockCache, Supplier, SupplierCatalogCache, VariantCatalogCache, VariantItem } from './types'
+import type { Brand, BrandCatalogCache, CachedItem, CustomerSummary, DocTypeCatalogCache, ItemCatalogCache, ItemPrice, ItemPriceCatalogCache, PosOpeningEntry, PosPaymentMethod, PosProfile, PosTaxTemplate, PriceList, QuotationSummary, SalesOrderCatalogCache, SalesOrderSummary, StockCache, Supplier, SupplierCatalogCache, VariantCatalogCache, VariantItem } from './types'
 
-export type ManagedCacheId = 'products' | 'variants' | 'uom' | 'prices' | 'priceLists' | 'stock' | 'suppliers' | 'customers' | 'doctypes' | 'salesOrders' | 'posContext' | 'shifts' | 'quotations'
+export type ManagedCacheId = 'products' | 'variants' | 'uom' | 'prices' | 'priceLists' | 'stock' | 'suppliers' | 'brands' | 'customers' | 'doctypes' | 'salesOrders' | 'posContext' | 'shifts' | 'quotations'
 
-export const managedCacheOrder: ManagedCacheId[] = ['products', 'variants', 'uom', 'prices', 'priceLists', 'stock', 'suppliers', 'customers', 'doctypes', 'posContext', 'shifts', 'salesOrders', 'quotations']
+export const managedCacheOrder: ManagedCacheId[] = ['products', 'variants', 'uom', 'prices', 'priceLists', 'stock', 'suppliers', 'brands', 'customers', 'doctypes', 'posContext', 'shifts', 'salesOrders', 'quotations']
 export const contextCacheIds: ManagedCacheId[] = ['salesOrders', 'quotations']
 
 export function managedCacheIdsForContext(activeProfile?: PosProfile) {
@@ -35,6 +36,7 @@ export function managedCacheQueryKeys(profileId: string, id: ManagedCacheId) {
   if (id === 'priceLists') keys.push(queryKeys.prices.lists(profileId), queryKeys.catalog.priceListCache(profileId))
   if (id === 'stock') keys.push(queryKeys.catalog.stock(profileId))
   if (id === 'suppliers') keys.push(queryKeys.catalog.supplier(profileId))
+  if (id === 'brands') keys.push(queryKeys.catalog.brand(profileId))
   if (id === 'doctypes') keys.push(queryKeys.catalog.doctype(profileId))
   if (id === 'customers') keys.push(queryKeys.salesOrders.customers(profileId), queryKeys.pos.customers(profileId))
   if (id === 'salesOrders') keys.push(queryKeys.salesOrders.cache(profileId), ['sales-orders', profileId])
@@ -121,6 +123,7 @@ const cacheLabels: Record<ManagedCacheId, Omit<ManagedCacheOverview, 'id' | 'sta
   priceLists: { label: 'Listas de precios', description: 'Listas activas disponibles en ERPNext.', doctypes: ['Price List'], kind: 'prices' },
   stock: { label: 'Inventario', description: 'Empresas, almacenes y existencias reales.', doctypes: ['Company', 'Warehouse', 'Bin'], kind: 'stock' },
   suppliers: { label: 'Proveedores', description: 'Proveedores activos para búsquedas y formularios.', doctypes: ['Supplier'], kind: 'suppliers' },
+  brands: { label: 'Marcas', description: 'Marcas disponibles para asignar a productos.', doctypes: ['Brand'], kind: 'brands' },
   customers: { label: 'Clientes', description: 'Clientes activos usados por POS y Sales Orders.', doctypes: ['Customer'], kind: 'customers' },
   doctypes: { label: 'DocTypes', description: 'Catálogo de DocTypes disponibles en ERPNext.', doctypes: ['DocType'], kind: 'doctypes' },
   salesOrders: { label: 'Ventas del día', description: 'Sales Orders de la compañía activa y fecha actual.', doctypes: ['Sales Order'], kind: 'salesOrders', requiresContext: true },
@@ -265,8 +268,8 @@ async function loadVariants(client: ErpNextClient, profileId: string, onProgress
 }
 
 export async function readManagedCacheOverviews(profileId: string): Promise<ManagedCacheOverview[]> {
-  const [products, variants, uom, prices, priceLists, stock, suppliers, customers, doctypes, salesOrders, posContext, shifts, quotations] = await Promise.all([
-    safeRead(() => readItemCatalog(profileId)), safeRead(() => readVariantCatalog(profileId)), safeRead(() => readUomCatalog(profileId)), safeRead(() => readItemPriceCatalog(profileId)), safeRead(() => readSnapshot(priceListStore, profileId)), safeRead(() => readStockCache(profileId)), safeRead(() => readSupplierCatalog(profileId)), safeRead(() => readCustomerCatalog(profileId)), safeRead(() => readDocTypeCatalog(profileId)), safeRead(() => readSalesOrderCatalog(profileId)), safeRead(() => readSnapshot(posContextStore, profileId)), safeRead(() => readSnapshot(shiftStore, profileId)), safeRead(() => readSnapshot(quotationStore, profileId)),
+  const [products, variants, uom, prices, priceLists, stock, suppliers, brands, customers, doctypes, salesOrders, posContext, shifts, quotations] = await Promise.all([
+    safeRead(() => readItemCatalog(profileId)), safeRead(() => readVariantCatalog(profileId)), safeRead(() => readUomCatalog(profileId)), safeRead(() => readItemPriceCatalog(profileId)), safeRead(() => readSnapshot(priceListStore, profileId)), safeRead(() => readStockCache(profileId)), safeRead(() => readSupplierCatalog(profileId)), safeRead(() => readBrandCatalog(profileId)), safeRead(() => readCustomerCatalog(profileId)), safeRead(() => readDocTypeCatalog(profileId)), safeRead(() => readSalesOrderCatalog(profileId)), safeRead(() => readSnapshot(posContextStore, profileId)), safeRead(() => readSnapshot(shiftStore, profileId)), safeRead(() => readSnapshot(quotationStore, profileId)),
   ])
   const snapshots: Record<ManagedCacheId, { updatedAt?: string; count?: number }> = {
     products: { updatedAt: products?.updatedAt, count: products?.items.length },
@@ -276,6 +279,7 @@ export async function readManagedCacheOverviews(profileId: string): Promise<Mana
     priceLists: { updatedAt: priceLists?.updatedAt, count: countSnapshot(priceLists) },
     stock: { updatedAt: stock?.updatedAt, count: stock?.bins.length },
     suppliers: { updatedAt: suppliers?.updatedAt, count: suppliers?.suppliers.length },
+    brands: { updatedAt: brands?.updatedAt, count: brands?.brands.length },
     customers: { updatedAt: customers?.updatedAt, count: customers?.customers.length },
     doctypes: { updatedAt: doctypes?.updatedAt, count: doctypes?.doctypes.length },
     salesOrders: { updatedAt: salesOrders?.updatedAt, count: salesOrders?.buckets.reduce((total, bucket) => total + bucket.salesOrders.length, 0) },
@@ -390,6 +394,7 @@ export async function refreshManagedCache(id: ManagedCacheId, context: ManagedRe
     case 'priceLists': return refreshPriceLists(context.client, profileId)
     case 'stock': { const data = await loadStockData(context.client, onProgress); return writeStockCache({ profileId, updatedAt: now(), ...data }) }
     case 'suppliers': { const suppliers = await listAllDocuments<Supplier>(context.client, 'Supplier', { fields: ['name', 'supplier_name', 'supplier_group', 'supplier_type', 'country', 'disabled'], orderBy: 'supplier_name asc' }, (count) => onProgress?.(`Descargando proveedores: ${count}`)); const next: SupplierCatalogCache = { profileId, updatedAt: now(), suppliers }; return writeSupplierCatalog(next) }
+    case 'brands': { const meta = await context.client.getDocTypeMeta('Brand'); const fields = brandListFields(meta.fields); const brands = await listAllDocuments<Brand>(context.client, 'Brand', { fields, orderBy: 'name asc' }, (count) => onProgress?.(`Descargando marcas: ${count}`)); const next: BrandCatalogCache = { profileId, updatedAt: now(), brands, hasDisabledField: fields.includes('disabled') }; return writeBrandCatalog(next) }
     case 'doctypes': { const doctypes = await listAllDocuments<{ name: string }>(context.client, 'DocType', { fields: ['name'], orderBy: 'name asc' }, (count) => onProgress?.(`Descargando DocTypes: ${count}`)); const next: DocTypeCatalogCache = { profileId, updatedAt: now(), doctypes }; return writeDocTypeCatalog(next) }
     case 'customers': { const customers = (await context.client.listDocuments<CustomerSummary>('Customer', { fields: ['name', 'customer_name', 'customer_group', 'territory', 'default_price_list', 'default_currency', 'disabled'], filters: [['disabled', '=', 0]], pageLength: 500, orderBy: 'customer_name asc' })).data; return writeCustomerCatalog({ profileId, updatedAt: now(), customers }) }
     case 'salesOrders': {

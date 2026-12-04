@@ -7,6 +7,7 @@ import { productImageLocation } from './product-image-cache'
 import { customerCacheLocation, salesOrderCacheLocation } from './sales-order-cache'
 import { stockCacheLocation } from './stock-cache'
 import { supplierCacheLocation } from './supplier-cache'
+import { brandCacheLocation } from './brand-cache'
 import { uomCacheLocation } from './uom-cache'
 import { variantCacheLocation } from './variant-cache'
 import { baseProfileId, belongsToProfile } from './cache-scope'
@@ -22,6 +23,7 @@ const cacheLocations: Record<ManagedCacheId, Location> = {
   priceLists: { databaseName: managedSnapshotDatabase, storeName: managedSnapshotLocations.priceLists },
   stock: stockCacheLocation,
   suppliers: supplierCacheLocation,
+  brands: brandCacheLocation,
   customers: customerCacheLocation,
   doctypes: doctypeCacheLocation,
   posContext: { databaseName: managedSnapshotDatabase, storeName: managedSnapshotLocations.posContext },

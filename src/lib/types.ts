@@ -137,6 +137,9 @@ export type SupplierCatalogCache = {
   suppliers: Supplier[]
 }
 
+export type Brand = { name: string; disabled?: number | boolean }
+export type BrandCatalogCache = { profileId: string; updatedAt: string; brands: Brand[]; hasDisabledField?: boolean }
+
 export type DocTypeCatalogCache = {
   profileId: string
   updatedAt: string

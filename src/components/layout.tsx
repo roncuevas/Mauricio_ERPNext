@@ -28,7 +28,7 @@ export function SidebarIcon({ name, className = '' }: { name: SidebarIconName; c
 const navigationGroups: NavigationGroup[] = [
   { id: 'operation', label: 'Operación', icon: 'operation', landing: '/pos', items: [{ to: '/pos', label: 'POS' }, { to: '/pos/ventas', label: 'Ventas del día' }, { to: '/pos/turnos', label: 'Turnos' }, { to: '/pos/cotizaciones', label: 'Cotizaciones' }] },
   { id: 'catalog', label: 'Catálogo', icon: 'catalog', landing: '/items', items: [{ to: '/items', label: 'Productos' }, { to: '/variants', label: 'Variantes' }, { to: '/prices', label: 'Precios' }, { to: '/pendientes', label: 'Pendientes' }] },
-  { id: 'inventory', label: 'Inventario', icon: 'inventory', landing: '/stock', items: [{ to: '/stock', label: 'Inventario' }, { to: '/suppliers', label: 'Proveedores' }] },
+  { id: 'inventory', label: 'Inventario', icon: 'inventory', landing: '/stock', items: [{ to: '/stock', label: 'Inventario' }, { to: '/suppliers', label: 'Proveedores' }, { to: '/brands', label: 'Marcas' }] },
   { id: 'administration', label: 'Administración', icon: 'settings', landing: '/settings', items: [{ to: '/settings', label: 'Configuración' }, { to: '/doctypes', label: 'DocTypes' }] },
 ]
 
@@ -38,13 +38,13 @@ function routeMatches(pathname: string, to: string) {
 
 function visibleGroups(snapshot: PermissionSnapshot | null) {
   return navigationGroups.map((group) => {
-    const items = group.items.filter((item) => (item.to !== '/pos/cotizaciones' || featureFlags.quotationsView) && (item.to === '/settings' || Boolean(snapshot && canVisitRoute(snapshot, item.to))))
+    const items = group.items.filter((item) => (item.to !== '/pos/cotizaciones' || featureFlags.quotationsView) && (item.to === '/settings' || item.to === '/brands' || Boolean(snapshot && canVisitRoute(snapshot, item.to))))
     return { ...group, items, landing: items.some((item) => item.to === group.landing) ? group.landing : items[0]?.to ?? group.landing }
   }).filter((group) => group.items.length)
 }
 
 function navigationItemKey(label: string) {
-  const keys: Record<string, string> = { POS: 'pos', 'Ventas del día': 'dailySales', Turnos: 'shifts', Cotizaciones: 'quotations', Productos: 'products', Variantes: 'variants', Precios: 'prices', Pendientes: 'pending', Inventario: 'stock', Proveedores: 'suppliers', Configuración: 'settings', DocTypes: 'doctypes' }
+  const keys: Record<string, string> = { POS: 'pos', 'Ventas del día': 'dailySales', Turnos: 'shifts', Cotizaciones: 'quotations', Productos: 'products', Variantes: 'variants', Precios: 'prices', Pendientes: 'pending', Inventario: 'stock', Proveedores: 'suppliers', Marcas: 'brands', Configuración: 'settings', DocTypes: 'doctypes' }
   return keys[label] ?? label
 }
 
