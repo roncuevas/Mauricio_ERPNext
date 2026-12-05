@@ -5,6 +5,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button, IconButton, Spinner } from './components/ui'
 import { DesktopNavigation, MobileNavigation, NavLink, SidebarIcon, ThemeModeToggle } from './components/layout'
 import { ConnectionScreen } from './components/connection-screen'
+import { WebAppInstallButton } from './components/web-app-install-button'
 import { ConnectionStatus } from './components/connection-status'
 import { GlobalSearch } from './components/global-search'
 import { WorkspaceNavigation } from './components/workspace-navigation'
@@ -198,7 +199,7 @@ function DefaultLandingPage({ client, profileId, route }: { client: ReturnType<t
   const homeCaches: ManagedCacheId[] = ['products', 'variants', 'prices', 'stock', 'salesOrders', 'quotations', 'shifts']
   if (route === '/') {
     if (homeCaches.every((id) => canRefreshCache(snapshot, id))) return <HomePage client={client} profileId={profileId} />
-    return <section className="card p-5"><h1 className="text-xl font-semibold">{t('navigation.home')}</h1><p className="muted">{t('settings.permissions.homeLimited')}</p><nav className="flex flex-wrap gap-3">{[['/pos', 'navigation.pos'], ['/items', 'navigation.products'], ['/prices', 'navigation.prices'], ['/stock', 'navigation.stock'], ['/settings', 'settings.title']].filter(([path]) => canVisitRoute(snapshot, path)).map(([path, label]) => <Link className="button button-secondary" key={path} to={path}>{t(label as 'navigation.pos')}</Link>)}</nav></section>
+    return <section className="card p-5"><h1 className="text-xl font-semibold">{t('navigation.home')}</h1><p className="muted">{t('settings.permissions.homeLimited')}</p><div className="mb-4"><WebAppInstallButton /></div><nav className="flex flex-wrap gap-3">{[['/pos', 'navigation.pos'], ['/items', 'navigation.products'], ['/prices', 'navigation.prices'], ['/stock', 'navigation.stock'], ['/settings', 'settings.title']].filter(([path]) => canVisitRoute(snapshot, path)).map(([path, label]) => <Link className="button button-secondary" key={path} to={path}>{t(label as 'navigation.pos')}</Link>)}</nav></section>
   }
   if (!canVisitRoute(snapshot, route)) return <Navigate to="/" replace />
   return <Navigate to={route} replace />

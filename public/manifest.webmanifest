@@ -1,6 +1,7 @@
 {
   "name": "Mauricio ERPNext",
   "short_name": "Mauricio",
+  "id": "/",
   "description": "Cliente local para administrar ERPNext",
   "start_url": "/",
   "scope": "/",

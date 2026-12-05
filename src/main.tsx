@@ -7,8 +7,10 @@ import './styles.css'
 import { ThemeProvider, initializeTheme } from './components/theme-provider'
 import { RouteErrorBoundary } from './components/route-error-boundary'
 import './lib/i18n'
+import { initializeWebAppInstall } from './lib/web-app-install'
 
 initializeTheme()
+initializeWebAppInstall()
 
 const queryClient = new QueryClient({
   defaultOptions: {

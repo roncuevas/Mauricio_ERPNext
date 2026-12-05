@@ -13,6 +13,7 @@ import { readPendingPreferences } from '../lib/pending-preferences'
 import { summarizePending, type PendingCategory } from '../lib/pending-items'
 import { localDate } from '../lib/sales-orders'
 import type { createErpNextClient } from '../lib/erpnext'
+import { WebAppInstallButton } from '../components/web-app-install-button'
 import { ArrowRight, ChevronRight, CircleAlert, CircleCheck, Clock, Plus, TriangleAlert } from 'lucide-react'
 
 type Client = ReturnType<typeof createErpNextClient>
@@ -98,7 +99,7 @@ export function HomePage({ client, profileId }: { client: Client; profileId: str
   const hasAttention = failed.length + stale.length + missing.length > 0 || stats.negativeStock > 0
 
   return <section className="home-workspace">
-    <PageHeader title={t('home.title')} description={format.longDate(new Date())} action={<div className="home-header-actions"><ButtonLink to="/prices" variant="secondary">{t('home.managePrices')}</ButtonLink><ButtonLink to="/pos"><Plus className="h-4 w-4" aria-hidden="true" />{t('home.newSale')}</ButtonLink></div>} />
+    <PageHeader title={t('home.title')} description={format.longDate(new Date())} action={<div className="home-header-actions"><WebAppInstallButton /><ButtonLink to="/prices" variant="secondary">{t('home.managePrices')}</ButtonLink><ButtonLink to="/pos"><Plus className="h-4 w-4" aria-hidden="true" />{t('home.newSale')}</ButtonLink></div>} />
 
     {query.isError && <Notice>{query.error instanceof Error ? query.error.message : t('cache.readError')}</Notice>}
 

@@ -481,6 +481,25 @@ export default interface Resources {
         "update": "Actualizar",
         "view": "Ver"
       },
+      "install": {
+        "addToHome": "Agregar a Inicio",
+        "android": {
+          "description": "Si no se abrió el instalador, puedes agregar la app desde el menú del navegador.",
+          "step1": "Abre el menú del navegador.",
+          "step2": "Toca Instalar app o Agregar a pantalla principal.",
+          "step3": "Confirma la instalación.",
+          "title": "Instalar Mauricio"
+        },
+        "install": "Instalar app",
+        "ios": {
+          "description": "Abre este sitio en Safari para instalarlo como app web.",
+          "step1": "Abre Mauricio en Safari.",
+          "step2": "Toca Compartir y selecciona Agregar a Inicio. Si no aparece, busca la opción en Editar acciones.",
+          "step3": "Activa Abrir como app web.",
+          "step4": "Toca Agregar.",
+          "title": "Agregar Mauricio a Inicio"
+        }
+      },
       "inventoryValue": "Valor inventario",
       "managePrices": "Gestionar precios",
       "newSale": "Nueva venta",
